@@ -1,0 +1,62 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Виртуальные машины"), _("Виртуальные машины и контейнеры всех кластеров площадки: состояние, размещение, нагрузка, пулы и папки. Откройте ВМ, чтобы управлять ею."), help) }}
+<form method="get" action="/guests" class="card row inline-form filters" aria-label="{{ _('Фильтр') }}">
+  {% if clusters|length > 1 %}<label class="inline-chk">{{ _("Кластер") }} <select name="cluster"><option value="">{{ _("все") }}</option>{% for c in clusters %}<option value="{{ c|data }}"{% if q.cluster == c %} selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>{% endif %}
+  <label class="inline-chk">{{ _("Состояние") }} <select name="status"><option value="">{{ _("любое") }}</option>{% for v, t in [("running", _("работает")), ("stopped", _("остановлен")), ("paused", _("приостановлен"))] %}<option value="{{ v|data }}"{% if q.status == v %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></label>
+  <label class="inline-chk">{{ _("Тип") }} <select name="type"><option value="">{{ _("все") }}</option><option value="qemu"{% if q.type == "qemu" %} selected{% endif %}>{{ _("ВМ") }}</option><option value="lxc"{% if q.type == "lxc" %} selected{% endif %}>{{ _("контейнеры") }}</option></select></label>
+  <label class="inline-chk">{{ _("Узел") }} <input type="text" name="node" value="{{ q.node|data }}" size="8"></label>
+  <label class="inline-chk">{{ _("Метка") }} <input type="text" name="tag" value="{{ q.tag|data }}" size="8"></label>
+  <label class="inline-chk">{{ _("Пул") }} <select name="pool"><option value="">{{ _("любой") }}</option><option value="none"{% if q.pool == "none" %} selected{% endif %}>{{ _("без пула") }}</option>{% for p in pool_opts %}<option value="{{ p.value|data }}"{% if q.pool == p.value %} selected{% endif %}>{% if clusters|length > 1 %}{{ p.cluster }}: {% endif %}{{ p.name }}</option>{% endfor %}</select></label>
+  {% if q.folder %}<input type="hidden" name="folder" value="{{ q.folder|data }}">{% endif %}
+  <label class="inline-chk">{{ _("Поиск") }} <input type="search" name="q" value="{{ q.q|data }}" placeholder="{{ _('имя') }}"></label>
+  <button>{{ _("Показать") }}</button>{% if q.values()|select|list %} {{ _('<a href="/guests">сбросить</a>') }}{% endif %}
+  {% if can_create %}{{ _('<span class="spacer"></span><a class="button primary" href="/guests/new?kind=vm">Создать ВМ</a> <a class="button" href="/guests/new?kind=ct">Создать контейнер</a>') }}{% endif %}
+</form>
+{% for c, e in errors.items() %}<div class="msg err">{{ _("Кластер «{c}»: {e}", c=c, e=e) }}</div>{% endfor %}
+<div class="guests-layout">
+<nav class="card" aria-label="{{ _('Папки') }}">
+  <ul class="ftree">
+    <li><a href="{{ base|data }}"{% if not q.folder %} class="active" aria-current="page"{% endif %}>{{ _('<span>Все</span><span class="n">{total}</span>', total=total) }}</a></li>
+    {% for f in tree %}<li class="d{{ (f.depth + 1)|data }}"><a href="{{ base|data }}&amp;folder={{ f.id|data }}"{% if q.folder == f.id|string %} class="active" aria-current="page"{% endif %}><span>{{ f.name }}</span><span class="n">{{ f.count }}</span></a></li>{% endfor %}
+    <li><a href="{{ base|data }}&amp;folder=none"{% if q.folder == "none" %} class="active" aria-current="page"{% endif %}>{{ _('<span>Без папки</span><span class="n">{no_folder}</span>', no_folder=no_folder) }}</a></li>
+  </ul>
+  <p class="small">{{ _('<a href="/inventory">Папки и метки</a> · <a href="/pools">Пулы</a>') }}</p>
+</nav>
+<div class="card">
+{% if rows %}
+{% if can_bulk %}
+<form method="post" action="/guests/bulk" id="bulk" class="bulkbar" aria-label="{{ _('С выбранными') }}">{{ m.csrf_field(csrf) }}<input type="hidden" name="back" value="{{ back|data }}">
+  {{ _("<b>С выбранными:</b>") }}
+  <select name="action" aria-label="{{ _('Действие') }}"><option value="">{{ _("— действие —") }}</option><option value="tag_add">{{ _("добавить метку") }}</option><option value="tag_remove">{{ _("снять метку") }}</option><option value="folder">{{ _("в папку") }}</option><option value="pool">{{ _("в пул") }}</option></select>
+  <label class="inline-chk">{{ _("метка") }} <input type="text" name="tag" size="10" pattern="[a-z0-9_][a-z0-9_.+\-]{0,63}"></label>
+  <label class="inline-chk">{{ _("папка") }} <select name="folder"><option value="">{{ _("вне папок") }}</option>{% for f in tree %}<option value="{{ f.id|data }}">{{ f.path }}</option>{% endfor %}</select></label>
+  <label class="inline-chk">{{ _("пул") }} <select name="pool">{% for c in clusters if c in unpool %}<option value="{{ c|data }}/">{% if clusters|length > 1 %}{{ c }}: {% endif %}{{ _("вне пулов") }}</option>{% endfor %}{% for p in pool_opts %}<option value="{{ p.value|data }}">{% if clusters|length > 1 %}{{ p.cluster }}: {% endif %}{{ p.name }}</option>{% endfor %}</select></label>
+  <button>{{ _("Применить") }}</button>
+</form>
+{% endif %}
+<div class="tablewrap"><table>
+  <thead><tr>{% if can_bulk %}<th><span class="visually-hidden">{{ _("Выбрать") }}</span></th>{% endif %}<th>{{ _("Имя") }}</th><th>{{ _("Тип") }}</th><th>{{ _("Состояние") }}</th><th>{{ _("Кластер / узел") }}</th><th>{{ _("Пул") }}</th><th>{{ _("ЦП") }}</th><th>{{ _("Память") }}</th><th>{{ _("Диск") }}</th><th>{{ _("Время работы") }}</th><th>{{ _("Метки") }}</th><th></th></tr></thead>
+  <tbody>{% for g in rows %}
+  <tr>
+    {% if can_bulk %}<td><input type="checkbox" name="sel" value="{{ g.cluster|data }}/{{ g.vmid|data }}" form="bulk" aria-label="{{ _('Выбрать {name}', name=g.name or g.vmid) }}"></td>{% endif %}
+    <td><a href="/guests/{{ g.cluster|data }}/{{ g.vmid|data }}">{{ g.name or (_("ВМ {vmid}", vmid=g.vmid)) }}</a>{% if g.template %} {{ _('<span class="pill">шаблон</span>') }}{% endif %}{% if g.hastate %} <span class="pill" title="HA">HA: {{ m.hastate(g.hastate) }}</span>{% endif %}{% if g.folder_path %}<div class="small muted">{{ g.folder_path }}</div>{% endif %}</td>
+    <td>{{ _("ВМ") if g.type == "qemu" else _("контейнер") }}</td>
+    <td>{{ m.vmstate(g.status) }}{% if g.lock %} <span class="pill">{{ g.lock }}</span>{% endif %}</td>
+    <td class="mono small">{{ g.cluster }} / {{ g.node }}{% if g.site %}<div class="muted">{{ g.site }}</div>{% endif %}</td>
+    <td class="small">{% if g.pool %}<a href="/pools/{{ g.cluster|data }}/{{ g.pool|replace('/', '~')|data }}">{{ g.pool }}</a>{% else %}<span class="muted">—</span>{% endif %}</td>
+    <td>{% if g.status == "running" %}{{ m.meter(g.cpu_pct) }}{% else %}<span class="muted">—</span>{% endif %}</td>
+    <td>{% if g.status == "running" %}{{ m.meter(g.mem_pct, label=_("{mem} из {maxmem}", mem=(g.mem|bytes), maxmem=(g.maxmem|bytes))) }}{% else %}{{ g.maxmem|bytes }}{% endif %}</td>
+    <td class="small">{{ g.maxdisk|bytes }}</td>
+    <td class="small">{{ g.uptime|dur if g.uptime else "—" }}</td>
+    <td>{% for t in g.tag_list %}<a class="pill {{ (colors.get(t)|tagclass)|data }}" href="/guests?tag={{ t|urlencode|data }}">{{ t }}</a> {% endfor %}</td>
+    <td class="nowrap">{% if not g.template %}{% if g.status == "running" %}<form method="post" action="/guests/{{ g.cluster|data }}/{{ g.vmid|data }}/power" class="inline" data-confirm="{{ _('Выключить {vmid} {name}?', vmid=g.vmid, name=g.name) }}">{{ m.csrf_field(csrf) }}<input type="hidden" name="action" value="shutdown"><input type="hidden" name="back" value="/guests"><button class="small">{{ _("Выключить") }}</button></form>{% elif g.status == "stopped" %}<form method="post" action="/guests/{{ g.cluster|data }}/{{ g.vmid|data }}/power" class="inline">{{ m.csrf_field(csrf) }}<input type="hidden" name="action" value="start"><input type="hidden" name="back" value="/guests"><button class="small">{{ _("Запустить") }}</button></form>{% endif %}{% endif %}</td></tr>
+  {% endfor %}</tbody>
+</table></div>
+<p class="small muted">{{ _("ВМ: {rows} (работает {rows2}).", rows=rows|length, rows2=rows|selectattr("status", "equalto", "running")|list|length) }}</p>
+{% else %}{{ m.empty(_("ВМ не найдено.")) }}{% endif %}
+</div>
+</div>
+{% endblock %}

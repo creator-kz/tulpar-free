@@ -1,0 +1,203 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Безопасность"), _("Каталоги учётных записей (Active Directory, LDAP), роли и их назначения пользователям и группам, журнал безопасности и его пересылка во внешнюю систему сбора журналов."), help) }}
+
+<div class="card" id="providers">
+  <h2>{{ _("Каталоги учётных записей") }}</h2>
+  <p class="small muted">{{ _("Всегда доступны локальные учётные записи: <b>evi</b> — учётные записи платформы и <b>pam</b> — системные учётные записи узлов (root@pam — аварийный администратор).") }}</p>
+  {% if providers %}
+  <div class="tablewrap"><table>
+    <thead><tr><th>{{ _("Имя") }}</th><th>{{ _("Тип") }}</th><th>{{ _("Серверы") }}</th><th>{{ _("База поиска") }}</th><th>{{ _("Служебная учётная запись") }}</th><th></th></tr></thead>
+    <tbody>{% for p in providers %}
+      <tr><td><b class="mono">{{ p.id }}</b><div class="small">{{ p.title }}</div>{% if p.enabled is sameas false %}<span class="badge muted">{{ _("выключен") }}</span>{% endif %}</td>
+        <td>{{ "Active Directory" if p.kind != "openldap" else "OpenLDAP" }}{% if p.nested is not sameas false and p.kind != "openldap" %}<div class="small muted">{{ _("вложенные группы") }}</div>{% endif %}</td>
+        <td class="mono small">{{ p.urls|join(", ") }}{% if p.starttls %} (StartTLS){% endif %}<div class="small muted">CA: {{ p.ca or "site" }}</div></td>
+        <td class="mono small">{{ p.base_dn }}{% if p.group_base_dn %}<div>{{ _("группы: {group_base_dn}", group_base_dn=p.group_base_dn) }}</div>{% endif %}</td>
+        <td class="mono small">{{ p.bind_dn or "—" }}{% if p.bind_secret %}<div>{% if p.bind_secret in secrets_set %}<span class="badge ok">{{ _("пароль сохранён") }}</span>{% else %}<span class="badge warn">{{ _("нет пароля") }}</span>{% endif %}</div>{% endif %}</td>
+        <td class="nowrap">
+          <form method="post" action="/security/providers/{{ p.id|data }}/test" class="inline-form">{{ m.csrf_field(csrf) }}<input type="text" name="login" placeholder="{{ _('логин (необязательно)') }}" autocomplete="off"><input type="password" name="password" placeholder="{{ _('пароль') }}" autocomplete="new-password"><button class="small">{{ _("Проверить") }}</button></form>
+          <form method="post" action="/security/providers/{{ p.id|data }}/delete" class="inline" data-confirm="{{ _('Удалить каталог «{id}»?', id=p.id) }}">{{ m.csrf_field(csrf) }}<button class="danger small">{{ _("Удалить") }}</button></form></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}{{ m.empty(_("Каталогов нет — вход только локальными учётными записями EVI.")) }}{% endif %}
+  {% if samba %}<div class="card note">{{ _("Компонент <b>Samba AD</b> площадки развёрнут: {urls}.", urls=samba.urls|join(", ")) }}
+    <form method="post" action="/security/samba" class="inline">{{ m.csrf_field(csrf) }}<button class="primary">{{ _("Подключить Samba AD площадки") }}</button></form>
+    <div class="small muted">{{ _("LDAPS с проверкой по CA площадки, служебная учётная запись {bind_dn} (пароль уже в secrets.json), вложенные группы. Затем назначьте роли группам домена — например, группе администраторов роль Administrator.", bind_dn=samba.bind_dn) }}</div></div>{% endif %}
+  <details{% if not providers %} open{% endif %}><summary>{{ _("Добавить или изменить каталог") }}</summary>
+  <form method="post" action="/security/providers" class="card" autocomplete="off">{{ m.csrf_field(csrf) }}
+    <div class="formgrid">
+      <div class="field"><label for="p_id">{{ _("Имя каталога") }}</label><input id="p_id" type="text" name="id" placeholder="corp" required spellcheck="false"><div class="hint">{{ _("Пользователи входят как «логин» с выбором этого каталога; в назначениях — user:логин@имя, group:группа@имя.") }}</div></div>
+      <div class="field"><label for="p_title">{{ _("Название") }}</label><input id="p_title" type="text" name="title" placeholder="{{ _('Домен CORP') }}"></div>
+      <div class="field"><label for="p_kind">{{ _("Тип") }}</label><select id="p_kind" name="kind"><option value="ad">Active Directory</option><option value="openldap">OpenLDAP</option></select></div>
+      <div class="field"><label for="p_urls">{{ _("Серверы") }}</label><input id="p_urls" type="text" name="urls" placeholder="ldaps://dc01.corp.kz:636 ldaps://dc02.corp.kz:636" required spellcheck="false"><div class="hint">{{ _("По порядку; следующий — если предыдущий не отвечает.") }}</div></div>
+      <div class="field"><label for="p_base">{{ _("База поиска пользователей") }}</label><input id="p_base" type="text" name="base_dn" placeholder="DC=corp,DC=kz" required spellcheck="false"></div>
+      <div class="field"><label for="p_gbase">{{ _("База поиска групп") }}</label><input id="p_gbase" type="text" name="group_base_dn" placeholder="{{ _('(как у пользователей)') }}" spellcheck="false"></div>
+      <div class="field"><label for="p_bind">{{ _("Служебная учётная запись (DN)") }}</label><input id="p_bind" type="text" name="bind_dn" placeholder="CN=svc-ozek,OU=Service,DC=corp,DC=kz" spellcheck="false"></div>
+      <div class="field"><label for="p_pw">{{ _("Пароль служебной учётной записи") }}</label><input id="p_pw" type="password" name="bind_password" autocomplete="new-password"><div class="hint">{{ _("Хранится в secrets.json; пустое поле — оставить сохранённый, пока адрес каталога и проверка соединения те же.") }}</div></div>
+      <div class="field"><label for="p_ca">{{ _("Проверка сертификата") }}</label><select id="p_ca" name="ca"><option value="site">{{ _("CA площадки") }}</option><option value="system">{{ _("системные CA") }}</option><option value="path">{{ _("свой файл CA") }}</option></select><input type="text" name="ca_path" placeholder="/etc/tulpar/ldap-ca.pem" spellcheck="false"></div>
+      <div class="field"><label>{{ _("Параметры") }}</label><label class="inline-chk"><input type="checkbox" name="nested" value="1" checked> {{ _("вложенные группы (AD)") }}</label><label class="inline-chk"><input type="checkbox" name="starttls" value="1"> {{ _("StartTLS для ldap://") }}</label></div>
+    </div>
+    <div class="actions"><button class="primary">{{ _("Сохранить каталог") }}</button></div>
+  </form></details>
+</div>
+
+<div class="card" id="roles">
+  <h2>{{ _("Роли") }}</h2>
+  <div class="tablewrap"><table class="small">
+    <thead><tr><th>{{ _("Право") }}</th>{% for name, r in roles.items() %}<th title="{{ r.title }}">{{ name }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for priv, info in privileges.items() %}<tr><td><b>{{ info[0] }}</b> <span class="mono muted">{{ priv }}</span><div class="muted">{{ info[1] }}</div></td>{% for name, r in roles.items() %}<td>{{ "✓" if priv in r.privileges else "" }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+  </table></div>
+  {% for name, r in roles.items() if not r.builtin %}<form method="post" action="/security/roles/{{ name|data }}/delete" class="inline" data-confirm="{{ _('Удалить роль «{name}»?', name=name) }}">{{ m.csrf_field(csrf) }}<button class="danger small">{{ _("Удалить роль {name}", name=name) }}</button></form>{% endfor %}
+  <details><summary>{{ _("Создать или изменить свою роль") }}</summary>
+  <form method="post" action="/security/roles" class="card">{{ m.csrf_field(csrf) }}
+    <div class="formgrid"><div class="field"><label for="r_name">{{ _("Имя") }}</label><input id="r_name" type="text" name="name" placeholder="Helpdesk" required spellcheck="false"></div>
+      <div class="field"><label for="r_title">{{ _("Название") }}</label><input id="r_title" type="text" name="title" placeholder="{{ _('Служба поддержки') }}"></div></div>
+    <fieldset><legend>{{ _("Права") }}</legend>{% for priv, info in privileges.items() %}<label class="opt"><input type="checkbox" name="privileges" value="{{ priv|data }}"> <b>{{ info[0] }}</b> <span class="mono small muted">{{ priv }}</span> — {{ info[1] }}</label>{% endfor %}</fieldset>
+    <div class="actions"><button class="primary">{{ _("Сохранить роль") }}</button></div>
+  </form></details>
+</div>
+
+<div class="card" id="bindings">
+  <h2>{{ _("Назначения ролей") }}</h2>
+  {% if bindings %}
+  <div class="tablewrap"><table>
+    <thead><tr><th>{{ _("Кому") }}</th><th>{{ _("Роль") }}</th><th>{{ _("Область") }}</th><th>{{ _("Примечание") }}</th><th></th></tr></thead>
+    <tbody>{% for i, b in bindings %}<tr><td class="mono">{{ b.subject }}</td><td>{{ b.role }}{% if b.role in roles %} <span class="small muted">{{ roles[b.role].title }}</span>{% endif %}</td><td class="mono">{{ b.scope or "/" }}</td><td class="small">{{ (b.note or "")|data }}</td>
+      <td><form method="post" action="/security/bindings/delete" class="inline" data-confirm="{{ _('Удалить назначение {subject} → {role}?', subject=b.subject, role=b.role) }}">{{ m.csrf_field(csrf) }}<input type="hidden" name="index" value="{{ i|data }}"><input type="hidden" name="subject" value="{{ b.subject|data }}"><input type="hidden" name="digest" value="{{ bindings_digest|data }}"><button class="danger small">{{ _("Удалить") }}</button></form></td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}{{ m.empty(_("Назначений нет: входят только root@pam{legacy}.", legacy=(_(" и администраторы платформы EVI") if cfg.legacy_pve_admins else ""))) }}{% endif %}
+  <form method="post" action="/security/bindings" class="card inline-form">{{ m.csrf_field(csrf) }}
+    <select name="kind" aria-label="{{ _('тип') }}"><option value="group">{{ _("группа") }}</option><option value="user">{{ _("пользователь") }}</option><option value="app">{{ _("приложение API (каталог не нужен)") }}</option></select>
+    <input type="text" name="name" placeholder="Domain Admins / ivanov" required aria-label="{{ _('имя') }}" spellcheck="false">
+    <select name="realm" aria-label="{{ _('каталог') }}">{% for r in realms %}<option value="{{ r|realm|data }}">@{{ r|realm }}</option>{% endfor %}</select>
+    <select name="role" aria-label="{{ _('роль') }}">{% for name, r in roles.items() %}<option value="{{ name|data }}">{{ name }} — {{ r.title }}</option>{% endfor %}</select>
+    <select name="scope" aria-label="{{ _('область') }}"><option value="/">{{ _("вся платформа /") }}</option>{% for c in clusters %}<option value="/cluster/{{ c|data }}">{{ _("кластер {c}", c=c) }}</option>{% endfor %}{% for s in sites %}<option value="/site/{{ s|data }}">{{ _("площадка {s}", s=s) }}</option>{% endfor %}</select>
+    <input type="text" name="scope_custom" list="scope-hints" placeholder="/cluster/c1/vm/101" aria-label="{{ _('или своя область: узел, ВМ, пул, папка, метка') }}" title="{{ _('или своя область: узел, ВМ, пул, папка, метка') }}" spellcheck="false">
+    <datalist id="scope-hints">{% for h in scope_hints %}<option value="{{ h|data }}">{% endfor %}</datalist>
+    <input type="text" name="note" placeholder="{{ _('примечание') }}" aria-label="{{ _('примечание') }}">
+    <button class="primary">{{ _("Назначить") }}</button>
+  </form>
+</div>
+
+<div class="card" id="apps">
+  <h2>{{ _("Приложения API") }}</h2>
+  <p class="muted small">{{ _("Сторонние системы (СЭД, мониторинг, резервное копирование) входят в API под своим именем и секретом; их права — назначения ролей субъекту app:имя. Секрет хранится только как хеш.") }}</p>
+  {% if new_secret %}<div class="notice warn" role="status">{{ _("Секрет приложения {name}:", name=new_secret[0]) }} <code id="app-secret" class="mono">{{ new_secret[1] }}</code> — {{ _("сохраните секрет: он показан один раз") }}</div>{% endif %}
+  {% if apps %}
+  <div class="tablewrap"><table>
+    <thead><tr><th>{{ _("Имя") }}</th><th>{{ _("Название") }}</th><th>{{ _("Роли") }}</th><th>{{ _("Срок") }}</th><th>{{ _("Адреса") }}</th><th>{{ _("Сертификат") }}</th><th>{{ _("Состояние") }}</th><th></th></tr></thead>
+    <tbody>{% for app, binds in apps %}<tr><td class="mono">{{ app.name }}</td><td>{{ app.title }}</td>
+      <td class="small">{% for b in binds %}<span class="mono">{{ b.role }} {{ b.scope or "/" }}</span>{% if not loop.last %}, {% endif %}{% else %}<span class="muted">{{ _("ролей нет") }}</span>{% endfor %}</td>
+      <td class="nowrap">{{ app.expires.isoformat() if app.expires else _("бессрочно") }}</td>
+      <td class="small mono">{{ app.allow|join(", ") if app.allow else _("любые адреса") }}</td>
+      <td>{{ _("привязан") if app.cert_sha256 else "—" }}</td>
+      <td>{{ _("отключено") if app.disabled else _("включено") }}</td>
+      <td class="nowrap"><form method="post" action="/security/apps/{{ app.name|data }}/rotate" class="inline" data-confirm="{{ _('Сменить секрет приложения {name}? Прежний перестанет работать сразу.', name=app.name) }}">{{ m.csrf_field(csrf) }}<button class="small">{{ _("Сменить секрет") }}</button></form>
+        <form method="post" action="/security/apps/{{ app.name|data }}/{{ 'enable' if app.disabled else 'disable' }}" class="inline">{{ m.csrf_field(csrf) }}<button class="small">{{ _("Включить") if app.disabled else _("Отключить") }}</button></form>
+        <form method="post" action="/security/apps/{{ app.name|data }}/delete" class="inline" data-confirm="{{ _('Удалить приложение {name} и его назначения?', name=app.name) }}">{{ m.csrf_field(csrf) }}<button class="danger small">{{ _("Удалить") }}</button></form>
+        <details><summary class="small">{{ _("Сертификат клиента") }}</summary><form method="post" action="/security/apps/{{ app.name|data }}/cert" class="card">{{ m.csrf_field(csrf) }}<textarea name="pem" rows="4" placeholder="-----BEGIN CERTIFICATE-----" aria-label="{{ _('сертификат PEM') }}" spellcheck="false"></textarea><button class="small">{{ _("Привязать (пусто — снять)") }}</button></form></details></td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}{{ m.empty(_("Приложений нет.")) }}{% endif %}
+  <form method="post" action="/security/apps" class="card inline-form" autocomplete="off">{{ m.csrf_field(csrf) }}
+    <input type="text" name="name" placeholder="tamga" required pattern="[a-z][a-z0-9\-]{1,31}" aria-label="{{ _('имя') }}" spellcheck="false">
+    <input type="text" name="title" placeholder="{{ _('название') }}" aria-label="{{ _('название') }}">
+    <input type="text" name="allow" placeholder="10.20.0.0/16 10.30.0.5" aria-label="{{ _('адреса и сети, откуда можно (через пробел)') }}" spellcheck="false">
+    <input type="date" name="expires" aria-label="{{ _('последний день работы') }}">
+    <button class="primary">{{ _("Добавить приложение") }}</button>
+  </form>
+</div>
+
+<div class="card" id="audit">
+  <h2>{{ _("Журнал безопасности") }}</h2>
+  <form method="post" action="/security/audit" class="inline-form">{{ m.csrf_field(csrf) }}
+    <label class="inline-chk"><input type="checkbox" name="reads" value="1"{% if cfg.audit.reads %} checked{% endif %}> {{ _("записывать и просмотры страниц и API") }}</label>
+    <label class="inline-chk">{{ _("хранить, дней:") }} <input type="number" name="retention_days" min="30" max="3650" value="{{ cfg.audit.retention_days|data }}"></label>
+    <button>{{ _("Сохранить") }}</button> {{ _('<a class="button" href="/audit">Открыть журнал</a>') }}
+  </form>
+</div>
+
+<div class="card" id="pool-networks">
+  <h2>{{ _("Сети пулов") }}</h2>
+  <p class="small muted">{{ _("К каким сетям команда пула подключает своих гостей (у пользователя с правом на узел, площадку или кластер — любые сети узла). Запись действует на пул и вложенные в него пулы. Без записи команда берёт любую сеть узла, кроме сети управления узлов, и без транка VLAN. Сеть: vmbr1 — мост без тега VLAN; vmbr1:100 — с тегом 100; vmbr1:100-199 — диапазон; vmbr1:* — любой тег и транк; VNet — по имени.") }}</p>
+  {% if cfg.pool_networks %}
+  <div class="tablewrap"><table>
+    <thead><tr><th>{{ _("Пул") }}</th><th>{{ _("Сети") }}</th><th>{{ _("Примечание") }}</th><th></th></tr></thead>
+    <tbody>{% for e in cfg.pool_networks %}
+      <tr><td><b class="mono">{{ e.pool }}</b><div class="small muted">{{ _("кластер {c}", c=e.cluster) }}</div></td>
+        <td class="mono small">{{ e.networks|join(", ") or "—" }}</td><td class="small">{{ e.note or "" }}</td>
+        <td><form method="post" action="/security/pool-networks/delete" class="inline" data-confirm="{{ _('Удалить сети пула {pool}?', pool=e.pool) }}">{{ m.csrf_field(csrf) }}<input type="hidden" name="cluster" value="{{ e.cluster|data }}"><input type="hidden" name="pool" value="{{ e.pool|data }}"><button class="danger small">{{ _("Удалить") }}</button></form></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+  <form method="post" action="/security/pool-networks" class="inline-form">{{ m.csrf_field(csrf) }}
+    <select name="cluster" aria-label="{{ _('кластер') }}">{% for c in clusters %}<option value="{{ c|data }}">{{ c }}</option>{% endfor %}</select>
+    <input type="text" name="pool" placeholder="prod/web" required aria-label="{{ _('пул') }}" spellcheck="false">
+    <input type="text" name="networks" placeholder="vmbr1:100, vnet-a" aria-label="{{ _('сети') }}" spellcheck="false">
+    <input type="text" name="note" placeholder="{{ _('примечание') }}" aria-label="{{ _('примечание') }}">
+    <button>{{ _("Сохранить сети пула") }}</button>
+  </form>
+</div>
+
+<div class="card" id="sessions">
+  <h2>{{ _("Сеансы") }}</h2>
+  <p class="small muted">{{ _("Кто сейчас в консоли. Учётная запись сеанса проверяется в каталоге или EVI каждые 5 минут: отключённая, удалённая, со сменённым паролем (Active Directory) или без ролей завершает сеанс; новые группы действуют сразу. Сеанс без действий человека завершается через 30 минут, автоматические обновления страниц действием не считаются.") }}</p>
+  {% if sessions %}
+  <div class="tablewrap"><table>
+    <thead><tr><th>{{ _("Учётная запись") }}</th><th>{{ _("Адрес") }}</th><th>{{ _("Вход") }}</th><th>{{ _("Последнее действие") }}</th><th>{{ _("Проверена") }}</th><th></th></tr></thead>
+    <tbody>{% for s in sessions %}
+      <tr><td><b class="mono">{{ s.user }}</b>{% if s.mine %} <span class="badge ok">{{ _("ваш сеанс") }}</span>{% endif %}<div class="small muted">{{ s.provider }}</div></td>
+        <td class="mono small">{{ s.ip }}</td><td class="nowrap small">{{ s.created|ts }}</td><td class="nowrap small">{{ s.last|ts }}</td><td class="nowrap small">{{ s.checked|ts }}</td>
+        <td class="nowrap">{% if not s.mine %}<form method="post" action="/security/sessions/end" class="inline" data-confirm="{{ _('Завершить сеанс {user}?', user=s.user) }}">{{ m.csrf_field(csrf) }}<input type="hidden" name="id" value="{{ s.id|data }}"><button class="small">{{ _("Завершить") }}</button></form>
+          <form method="post" action="/security/sessions/end" class="inline" data-confirm="{{ _('Завершить все сеансы {user}?', user=s.user) }}">{{ m.csrf_field(csrf) }}<input type="hidden" name="user" value="{{ s.user|data }}"><button class="danger small">{{ _("Все сеансы учётной записи") }}</button></form>{% endif %}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% else %}{{ m.empty(_("Сеансов нет.")) }}{% endif %}
+</div>
+
+<div class="card" id="proxies">
+  <h2>{{ _("Обратные прокси перед консолью") }}</h2>
+  <p class="small">{{ _("Прокси, которым консоль верит заголовок X-Forwarded-For: по нему считаются неудачные входы и пишутся адреса в журнал. Пусто — заголовок не читается, и все, кто приходит через прокси, делят один счётчик входов.") }}</p>
+  <form method="post" action="/security/proxies" class="inline-form">{{ m.csrf_field(csrf) }}
+    <input type="text" name="proxies" value="{{ (cfg.trusted_proxies or [])|join(', ')|data }}" placeholder="10.0.0.5, 10.0.1.0/28" aria-label="{{ _('адреса прокси') }}" spellcheck="false">
+    <button>{{ _("Сохранить") }}</button>
+  </form>
+</div>
+
+<div class="card" id="sinks">
+  <h2>{{ _("Пересылка журналов") }}</h2>
+  {% if sinks %}
+  <div class="tablewrap"><table>
+    <thead><tr><th>{{ _("Приёмник") }}</th><th>{{ _("Куда") }}</th><th>{{ _("Что") }}</th><th>{{ _("Состояние") }}</th><th></th></tr></thead>
+    <tbody>{% for s in sinks %}{% set st = sink_state.get(s.name, {}) %}
+      <tr{% if st.last_error and st.fails %} class="degraded"{% endif %}><td><b class="mono">{{ s.name }}</b></td>
+        <td class="mono small">{% if s.type == "syslog" %}syslog {{ s.protocol or "tcp" }}://{{ s.host }}:{{ s.port or (6514 if s.protocol == "tls" else 514) }}{% else %}{{ s.format or "ndjson" }} → {{ s.url }}{% endif %}</td>
+        <td class="small">{{ (s.categories or ["audit"])|join(", ") }}{% if s.reads is sameas false %}{{ _(", без просмотров") }}{% endif %}{% if s.nodes %}<div><span class="pill">{{ _("+ журналы узлов") }}</span></div>{% endif %}</td>
+        <td class="small">{{ _("отправлено {sent}", sent=st.sent or 0) }}{% if st.lag is not none %}{{ _(", в очереди {lag}", lag=st.lag) }}{% endif %}{% if st.last_error and st.fails %}<div class="err">{{ st.last_error }}</div>{% endif %}</td>
+        <td class="nowrap"><form method="post" action="/security/sinks/{{ s.name|data }}/test" class="inline">{{ m.csrf_field(csrf) }}<button class="small">{{ _("Отправить тестовое событие") }}</button></form>
+          <form method="post" action="/security/sinks/{{ s.name|data }}/delete" class="inline" data-confirm="{{ _('Удалить приёмник «{name}»?', name=s.name) }}">{{ m.csrf_field(csrf) }}<button class="danger small">{{ _("Удалить") }}</button></form></td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  {% if sinks|selectattr("nodes")|list %}<form method="post" action="/security/sinks/apply-nodes" class="inline" data-confirm="{{ _('Настроить пересылку журналов на всех узлах (rsyslog)?') }}">{{ m.csrf_field(csrf) }}<button>{{ _("Применить пересылку журналов узлов") }}</button></form>
+  <p class="small muted">{{ _("Журналы узлов (EVI, Ceph, FRR, corosync, ядро) пересылает rsyslog каждого узла с очередью на диске; после изменения приёмников с отметкой «журналы узлов» нажмите «Применить».") }}</p>{% endif %}
+  {% else %}{{ m.empty(_("Приёмников нет.")) }}{% endif %}
+  <details{% if not sinks %} open{% endif %}><summary>{{ _("Добавить или изменить приёмник") }}</summary>
+  <form method="post" action="/security/sinks" class="card" autocomplete="off">{{ m.csrf_field(csrf) }}
+    <div class="formgrid">
+      <div class="field"><label for="s_name">{{ _("Имя") }}</label><input id="s_name" type="text" name="name" placeholder="siem" required spellcheck="false"></div>
+      <div class="field"><label for="s_type">{{ _("Тип") }}</label><select id="s_type" name="type"><option value="syslog">syslog (RFC 5424)</option><option value="http">HTTPS (NDJSON, Elastic, Splunk, Loki)</option></select></div>
+      <div class="field"><label for="s_host">{{ _("syslog: сервер") }}</label><input id="s_host" type="text" name="host" placeholder="siem.corp.kz" spellcheck="false"></div>
+      <div class="field"><label for="s_port">{{ _("syslog: порт") }}</label><input id="s_port" type="number" name="port" placeholder="6514"></div>
+      <div class="field"><label for="s_proto">{{ _("syslog: протокол") }}</label><select id="s_proto" name="protocol"><option value="tls">TLS (RFC 5425)</option><option value="tcp">TCP</option><option value="udp">UDP</option></select></div>
+      <div class="field"><label for="s_url">{{ _("HTTPS: адрес") }}</label><input id="s_url" type="url" name="url" placeholder="https://elk.corp.kz:9200/_bulk" spellcheck="false"></div>
+      <div class="field"><label for="s_fmt">{{ _("HTTPS: формат") }}</label><select id="s_fmt" name="format"><option value="ndjson">NDJSON</option><option value="elastic">Elastic bulk</option><option value="splunk">Splunk HEC</option><option value="loki">Loki push</option></select></div>
+      <div class="field"><label for="s_idx">{{ _("Индекс (Elastic, Splunk)") }}</label><input id="s_idx" type="text" name="index" placeholder="tulpar-audit"></div>
+      <div class="field"><label for="s_tok">{{ _("Токен") }}</label><input id="s_tok" type="password" name="token" autocomplete="new-password"><label class="inline-chk"><input type="checkbox" name="keep_token" value="1"> {{ _("оставить сохранённый") }}</label></div>
+      <div class="field"><label for="s_ca">{{ _("Проверка сертификата") }}</label><input id="s_ca" type="text" name="ca" placeholder="system | site | /etc/tulpar/siem-ca.pem" spellcheck="false"></div>
+      <div class="field"><label>{{ _("Что пересылать") }}</label>{% for c, t in [("audit", _("аудит")), ("job", _("задания")), ("alert", _("оповещения")), ("log", _("ошибки служб"))] %}<label class="inline-chk"><input type="checkbox" name="categories" value="{{ c|data }}"{% if c == "audit" %} checked{% endif %}> {{ t }}</label>{% endfor %}<label class="inline-chk"><input type="checkbox" name="reads" value="1" checked> {{ _("с просмотрами страниц") }}</label><label class="inline-chk"><input type="checkbox" name="nodes" value="1"> {{ _("и журналы узлов (syslog)") }}</label></div>
+    </div>
+    <div class="actions"><button class="primary">{{ _("Сохранить приёмник") }}</button></div>
+  </form></details>
+</div>
+{% endblock %}

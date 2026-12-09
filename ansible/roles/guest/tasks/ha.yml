@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+- name: "HA | current HA resources [{{ guest_spec.name }}]"
+  ansible.builtin.command: pvesh get /cluster/ha/resources --output-format json
+  register: guest_ha
+  changed_when: false
+
+- name: "HA | add resource [{{ guest_spec.name }}]"
+  ansible.builtin.command:
+    argv: [ha-manager, add, "{{ ('ct:' if guest_spec.kind == 'lxc' else 'vm:') ~ guest_spec.vmid }}",
+           --state, started, --comment, "tulpar {{ guest_spec.component }}"]
+  when: (('ct:' if guest_spec.kind == 'lxc' else 'vm:') ~ guest_spec.vmid) not in (guest_ha.stdout | from_json | map(attribute='sid') | list)
+  changed_when: true

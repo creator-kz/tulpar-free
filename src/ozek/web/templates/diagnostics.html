@@ -1,0 +1,21 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Диагностика"), _("Что не так на площадке сейчас и что сделать — по данным мониторинга, оповещениям и проверкам компонентов, без языковой модели. То же в командной строке: ozek diag.")) }}
+<div class="card row">
+  <span class="badge {{ ({'crit': 'crit', 'warn': 'warn'}.get(rep.status, 'ok'))|data }}">{{ {"crit": _("есть критичные проблемы"), "warn": _("есть замечания")}.get(rep.status, _("всё в порядке")) }}</span>
+  {{ _('<span class="small">критично: {crit} · внимание: {warn} · на {ts}</span>', crit=rep.counts.crit, warn=rep.counts.warn, ts=rep.ts|ts) }}
+  <span class="spacer"></span>
+  {% if llm_on %}<a class="button" href="/ai/chat?from=/diagnostics">{{ _("Спросить ИИ об этом") }}</a>{% endif %}
+</div>
+{% if rep.findings %}<div class="card"><table>
+<tr><th>{{ _("Важность") }}</th><th>{{ _("Где") }}</th><th>{{ _("Что") }}</th><th>{{ _("Что сделать") }}</th></tr>
+{% for f in rep.findings %}<tr>
+<td><span class="badge {{ ('crit' if f.severity == 'crit' else ('warn' if f.severity == 'warn' else 'muted'))|data }}">{{ sev_text.get(f.severity, f.severity) }}</span></td>
+<td class="small">{{ f.area }}</td>
+<td>{% if f.href %}<a href="{{ f.href|data }}">{{ f.title }}</a>{% else %}{{ f.title }}{% endif %}{% if f.detail %}<br><span class="small muted">{{ f.detail }}</span>{% endif %}</td>
+<td class="small">{{ f.advice }}</td>
+</tr>{% endfor %}</table></div>
+{% else %}{{ m.empty(_("Проблем не найдено.")) }}{% endif %}
+{% endblock %}

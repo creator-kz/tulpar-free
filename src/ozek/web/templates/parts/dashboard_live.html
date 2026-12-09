@@ -1,0 +1,58 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% import "macros.html" as m %}
+<div data-refresh="30" data-src="/?fragment=1">
+<div class="status-banner {{ overall|data }}">{{ m.health(overall) }} <span>{{ status_text }}</span>
+  <span class="sub">{% if monitor_missing %}{{ _("служба мониторинга ещё не прислала данные") }}{% elif snap_age is not none %}{{ _("данные обновлены {snap_age} назад", snap_age=snap_age|dur) }}{% endif %}</span></div>
+{% if monitor_missing %}<div class="msg warn">{{ _("Нет данных мониторинга. Проверьте службу: <code>systemctl status ozek-monitor</code>. Первые данные появляются через минуту после её запуска.") }}</div>{% endif %}
+{% for e in snap_errors %}<div class="msg warn">{{ _("Сбор данных: {e}", e=e) }}</div>{% endfor %}
+{% if scene %}<div class="card scene-card">
+  <h2>{{ _("Площадка") }}</h2>
+  <div class="scene-grid">
+    <div class="scene-main">{{ draw.cluster_scene(scene, scene_controller, warn_cpu=th.cpu_warn_pct, warn_mem=th.mem_warn_pct) }}</div>
+    {{ draw.gauges(gauges) }}
+  </div>
+</div>{% endif %}
+<div class="tiles">
+{% for t in tiles %}<a class="tile {{ t.s|data }}" href="{{ t.href|data }}"><div class="v">{{ t.v }}</div><div class="k">{{ t.k }}</div></a>{% endfor %}
+</div>
+<div class="cols">
+  <div class="card">
+    <h2>{{ _("Компоненты") }}</h2>
+    <table>
+    <tr><th></th><th>{{ _("Компонент") }}</th><th>{{ _("Состояние") }}</th><th>{{ _("Проверки") }}</th></tr>
+    {% for c in comps %}
+    <tr><td>{{ m.health(c.health) }}</td><td><a href="/components/{{ c.name|data }}">{{ c.title }}</a></td><td>{{ m.badge(c.state) }}</td>
+      <td class="small">{% if c.checks_ts %}{{ _("{checks_failed} из {checks_total} пройдено, {checks_ts}", checks_failed=c.checks_total - c.checks_failed, checks_total=c.checks_total, checks_ts=c.checks_ts|ago) }}{% elif c.state == "enabled" or c.core %}<span class="muted">{{ _("ещё не выполнялись") }}</span>{% else %}—{% endif %}</td></tr>
+    {% endfor %}
+    </table>
+  </div>
+  <div class="card">
+    <h2>{{ _("Активные оповещения") }}</h2>
+    {% if alerts %}
+    <table><tr><th>{{ _("Важность") }}</th><th>{{ _("Оповещение") }}</th><th>{{ _("С") }}</th></tr>
+    {% for a in alerts %}<tr><td>{{ m.badge(a.severity) }}</td><td><a href="/alerts/{{ a.id|data }}">{{ a.title }}</a><div class="small muted">{{ a.message }}</div></td><td class="nowrap small">{{ a.first_ts|ts }}</td></tr>{% endfor %}
+    </table>
+    {% else %}{{ m.empty(_("Активных оповещений нет.")) }}{% endif %}
+  </div>
+</div>
+<div class="cols">
+  <div class="card">
+    <h2>{{ _("Узлы") }}</h2>
+    {% if nodes %}
+    <table><tr><th>{{ _("Узел") }}</th><th>{{ _("Состояние") }}</th><th>CPU</th><th>{{ _("Память") }}</th><th>{{ _("Корневая ФС") }}</th></tr>
+    {% for n in nodes %}<tr><td><a href="/monitoring/nodes/{{ n.name|data }}">{{ n.name }}</a></td><td>{{ m.badge(n.status) }}</td>
+      <td>{{ m.meter(n.cpu_pct, th.cpu_warn_pct, 98) }}</td><td>{{ m.meter(n.mem_pct, th.mem_warn_pct, 97) }}</td><td>{{ m.meter(n.rootfs_pct, th.rootfs_warn_pct, th.rootfs_crit_pct) }}</td></tr>{% endfor %}
+    </table>
+    {% else %}{{ m.empty(_("Нет данных.")) }}{% endif %}
+  </div>
+  <div class="card">
+    <h2>{{ _("Хранилища") }}</h2>
+    {% if storages %}
+    <table><tr><th>{{ _("Хранилище") }}</th><th>{{ _("Тип") }}</th><th>{{ _("Заполнение") }}</th></tr>
+    {% for s in storages %}<tr><td><a href="/monitoring/storage/{{ s.id|data }}">{{ s.storage }}</a> <span class="small muted">{{ _("общее") if s.shared else s.node }}</span></td><td>{{ s.type }}</td>
+      <td>{{ m.meter(s.used_pct, th.storage_warn_pct, th.storage_crit_pct, _("{used_pct} · {used} из {total}", used_pct=(s.used_pct|pct), used=(s.used|bytes), total=(s.total|bytes))) }}</td></tr>{% endfor %}
+    </table>
+    {% else %}{{ m.empty(_("Нет данных.")) }}{% endif %}
+  </div>
+</div>
+</div>

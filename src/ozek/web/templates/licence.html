@@ -1,0 +1,48 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{# «Лицензирование» → «Обзор» (docs/STAGE21.md §5): a key's text is never shown back — only what it says #}
+{% set STATE = {"действует": "ok", "ещё не начался": "muted", "истёк": "crit", "отозвана": "crit"} %}
+{% set TYPE = {"production": _("продуктивная"), "test": _("тестовая"), "demo": _("демо")} %}
+{% block content %}
+{% include "parts/licence_head.html" %}
+
+<div class="lic-top">
+<div class="card lic-state"><h2>{{ _("Сейчас") }}</h2>
+<div class="lic-seal-row">{{ draw.licence_seal(st.mode) }}
+<div class="lic-facts">
+<div class="lic-edition">{{ edition }}</div>
+<p class="lead"><span class="badge {{ mode[0]|data }}">{{ mode[1] }}</span>{% if st.mark %} <span class="badge mark-{{ st.mark|data }}">{{ marks[st.mark] }}</span>{% endif %}
+{% if st.mode == "trial" %} {{ _("осталось {days_left} дн., до {strftime}", days_left=st.days_left, strftime=st.ends.strftime("%d.%m.%Y")) }}{% elif st.mode in ("licensed", "over") and st.ends %} {{ _("до {strftime} (осталось {days_left} дн.)", strftime=st.ends.strftime("%d.%m.%Y"), days_left=st.days_left) }}{% elif st.mode == "grace" %} {{ _("до {strftime}", strftime=st.ends.strftime("%d.%m.%Y")) }}{% endif %}</p>
+{% if st.reason %}<p>{{ st.reason }}</p>{% endif %}
+<div class="lic-meter"><div class="lic-meter-k"><span>{{ _("Сокеты") }}</span><b>{{ _("используется {used}, по лицензиям {licensed}", used=st.sockets_used, licensed=st.sockets_licensed) }}</b></div>{{ draw.socket_meter(st.sockets_used, covered) }}
+<div class="small muted lic-legend"><span class="sk-key on"></span>{{ _("покрыты") }} <span class="sk-key over"></span>{{ _("без лицензии") }} <span class="sk-key spare"></span>{{ _("свободны по лицензиям") }}</div></div>
+</div></div>
+<table class="kv">
+<tr><th>{{ _("Идентификатор площадки") }}</th><td><code>{{ st.site }}</code> {{ m.copy(st.site) }}<div class="small muted">{{ _("Сообщите его поставщику: ключ выдаётся для этой площадки.") }}</div></td></tr>
+{% if site_fp %}<tr><th>{{ _("Отпечаток CA площадки") }}</th><td><code class="small">{{ site_fp }}</code> {{ m.copy(site_fp) }}<div class="small muted">{{ _("Сообщите его поставщику вместе с идентификатором: ключ с отпечатком действует только на этой площадке.") }}</div></td></tr>{% endif %}
+<tr><th>{{ _("Пробный период") }}</th><td>{% if st.trial_ends %}{{ _("до {strftime}", strftime=st.trial_ends.strftime("%d.%m.%Y")) }}{% else %}—{% endif %}</td></tr>
+<tr><th>{{ _("Бесплатная редакция") }}</th><td>{{ _("до {free_sockets} сокетов: виртуализация и базовый мониторинг", free_sockets=free_sockets) }}</td></tr>
+<tr><th>{{ _("Список отзыва") }}</th><td>{% if st.revocations %}{{ _("Список поставщика № {number} от {issued}: отозвано лицензий — {count}.", number=st.revocations.number, issued=st.revocations.issued, count=st.revocations.count) }}{% else %}<span class="muted">{{ _("нет") }}</span>{% endif %}</td></tr>
+</table>
+{% if st.mark == "demo" %}<div class="msg warn">{{ _("Площадка работает по демо-лицензии: все функции, срок — не больше 90 дней. Консоль и протоколы помечены «Демо».") }}</div>{% elif st.mark == "test" %}<div class="msg warn">{{ _("Площадка работает по тестовой лицензии: все функции, срок — не больше года. Консоль и протоколы помечены «Тестовая».") }}</div>{% endif %}
+{% if st.clock_back %}<div class="msg warn">{{ _("Часы контроллера отстают от времени, которое консоль уже видела. Сроки считаются по самому позднему времени: проверьте NTP.") }}</div>{% endif %}
+{% if st.clock_ahead %}<div class="msg warn">{{ _("Часы контроллера впереди времени лицензирования на {n} дн. и не синхронизированы: сроки считаются по более раннему времени, а лицензия, начинающаяся позже, ещё не действует. Настройте NTP — время догонит часы сразу; если часы верны без NTP — «ozek licence clock-reset» на контроллере.", n=st.clock_ahead) }}</div>{% endif %}
+{% if st.refused %}<div class="msg err">{{ _("Не приняты ключи: {n}. Причины — на вкладке «Ключи».", n=st.refused|length) }} <a href="/licence/keys">{{ _("Ключи") }}</a></div>{% endif %}
+</div>
+
+<div class="card lic-feat"><h2>{{ _("Функции") }}</h2>
+<p class="small muted">{{ _("Работают {ok} из {total}.", ok=features_ok, total=features|length) }} <a href="/licence/features">{{ _("Подробнее") }}</a></p>
+<ul class="feat-grid">{% for f in features if f.kind == "pro" %}<li class="{{ 'ok' if f.ok else 'off' }}"{% if not f.ok %} title="{{ f.why|data }}"{% endif %} data-gate="{{ f.gate|data }}"><span class="feat-mark" aria-hidden="true"></span>{{ f.name }}<span class="visually-hidden">{{ _("работает") if f.ok else _("остановлено") }}</span></li>{% endfor %}</ul>
+</div>
+</div>
+
+{% if st.licences %}<div class="card"><h2>{{ _("Сроки ключей") }}</h2>{{ draw.key_terms(st.licences, st.today) }}</div>{% endif %}
+
+<div class="card"><h2>{{ _("Ключи") }}</h2>
+{% if st.licences %}<div class="tablewrap"><table><tr><th>{{ _("Ключ") }}</th><th>{{ _("Вид") }}</th><th>{{ _("Заказчик") }}</th><th>{{ _("Сокетов") }}</th><th>{{ _("С") }}</th><th>{{ _("По") }}</th><th>{{ _("Состояние") }}</th></tr>
+{% for l in st.licences %}<tr><td><code>{{ l.id }}</code></td><td>{% if l.type in ("demo", "test") %}<span class="badge mark-{{ l.type|data }}">{{ TYPE[l.type] }}</span>{% else %}{{ TYPE.get(l.type, l.type) }}{% endif %}</td><td>{{ l.customer }}</td><td>{{ l.sockets }}</td><td class="nowrap">{{ l.not_before }}</td><td class="nowrap">{{ l.not_after }}</td>
+<td><span class="badge {{ (STATE.get(l.state, 'muted'))|data }}">{{ l.state }}</span>{% if l.revoked %}<div class="small muted">{{ _("отзыв с {revoked}: {reason}", revoked=l.revoked, reason=reasons.get(l.revoked_reason, l.revoked_reason)) }}</div>{% endif %}</td></tr>{% endfor %}
+</table></div>{% else %}{{ m.empty(_("Ключей нет.")) }}{% endif %}
+</div>
+{% endblock %}

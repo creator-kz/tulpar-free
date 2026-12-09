@@ -1,0 +1,27 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% import "macros.html" as m %}
+{% import "wizard_macros.html" as w %}
+<div class="card">
+  {% if not review.ok %}
+  <div class="msg err" role="alert">{{ _('Черновик содержит ошибки — вернитесь к шагу <a href="/wizard?step=6">«Проверка»</a>.') }}</div>
+  {% for e in review.errors %}<div class="msg err">{{ _("Ошибка: {text}", text=e.text) }}</div>{% endfor %}
+  {% else %}
+  {% set cfg = review.cfg %}
+  <h2>{{ _("Что будет сделано") }}</h2>
+  <ol>
+    <li>{{ _('Черновик будет сохранён как <span class="mono">{seed_path}</span>', seed_path=seed_path) }}{% if seed_exists %}{{ _('; текущий файл останется в копии <span class="mono">site.yaml.&lt;время&gt;.bak</span>') }}{% endif %}.</li>
+    <li>{{ _("Запустится задание «Развёртывание: все компоненты»: проверка узлов и базовая настройка EVI") }}{% for c in review.components if c.enabled %}, {{ c.title }}{% endfor %}.</li>
+    <li>{{ _("Площадка {name} ({domain}): узлов — {nodes}, контроллер — {controller}, ВМ будет создано — {guests}.", name=cfg.site.name, domain=cfg.site.domain, nodes=cfg.nodes|length, controller=cfg.controller, guests=review.guests|length) }}</li>
+  </ol>
+  {% for wn in review.warnings %}<div class="msg warn">{{ _("Предупреждение: {wn}", wn=wn) }}</div>{% endfor %}
+  {% endif %}
+  {% if busy %}<div class="msg info">{{ _("Сейчас выполняется") }} <a href="/jobs/{{ busy.id|data }}">{{ busy.title }}</a>{{ _(". Запуск станет доступен после её завершения.") }}</div>{% endif %}
+  <form method="post" action="/wizard/step/7" data-confirm="{{ _('Сохранить seed и запустить развёртывание площадки?') }}">
+    {{ m.csrf_field(csrf) }}
+    <div class="actions">
+      {{ _('<a class="button" href="/wizard?step=6">← Назад</a>') }}
+      <button type="submit" class="primary" name="nav" value="launch"{% if busy or not review.ok %} disabled{% endif %}>{{ _("Сохранить seed и запустить развёртывание") }}</button>
+    </div>
+  </form>
+  <p class="small muted">{{ _("Ход выполнения — на странице задания; там же журнал и кнопка отмены. Из командной строки по сохранённому seed: <code>tulpar deploy</code>.") }}</p>
+</div>

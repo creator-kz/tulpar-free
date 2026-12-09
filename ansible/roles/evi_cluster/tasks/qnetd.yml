@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# External corosync-qnetd witness (topology.qdevice.host; group tulpar_qnetd, added by 20-cluster.yml).
+# Prepared over SSH from the controller as root with the Tulpar key: Python for Ansible modules, package
+# and service corosync-qnetd. The cluster heads authorize their own keys later (tasks/qdevice.yml).
+- name: QNetd | SSH connection  # noqa: ignore-errors -- any connection problem becomes the clear message below
+  ansible.builtin.raw: "true"
+  register: evi_cluster_qnetd_ssh
+  changed_when: false
+  ignore_errors: true
+  ignore_unreachable: true
+
+- name: QNetd | the witness is not reachable over SSH
+  ansible.builtin.fail:
+    msg: >-
+      QDevice: хост {{ inventory_hostname }} (topology.qdevice.host) недоступен по SSH с контроллера {{ tulpar.controller }}
+      ({{ evi_cluster_qnetd_ssh.msg | default('') | trim | truncate(200) }}). Подготовьте свидетеля: Debian или Ubuntu,
+      вход root по ключу — добавьте /etc/tulpar/ssh/id_ed25519.pub контроллера в /root/.ssh/authorized_keys хоста,
+      откройте TCP 22 для контроллера и узлов кластеров и TCP 5403 для узлов кластеров, затем повторите
+      развёртывание кластера.
+  when: (evi_cluster_qnetd_ssh is unreachable) or (evi_cluster_qnetd_ssh is failed)
+
+- name: QNetd | Python 3 for Ansible modules
+  ansible.builtin.raw: >-
+    command -v python3 >/dev/null 2>&1 || { command -v apt-get >/dev/null 2>&1 && apt-get update -qq &&
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 >/dev/null && echo TULPAR_INSTALLED; }
+  register: evi_cluster_qnetd_py
+  changed_when: "'TULPAR_INSTALLED' in evi_cluster_qnetd_py.stdout"
+
+- name: QNetd | corosync-qnetd package
+  block:
+    - name: QNetd | install corosync-qnetd
+      ansible.builtin.apt:
+        name: corosync-qnetd
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+  rescue:
+    - name: QNetd | the package is not available
+      ansible.builtin.fail:
+        msg: >-
+          QDevice: не удалось установить corosync-qnetd на {{ inventory_hostname }}
+          ({{ ansible_failed_result.msg | default('') | truncate(300) }}). Нужен Debian/Ubuntu с доступным
+          репозиторием (пакет corosync-qnetd) — установите пакет вручную и повторите развёртывание кластера.
+
+- name: QNetd | service corosync-qnetd
+  ansible.builtin.systemd:
+    name: corosync-qnetd
+    state: started
+    enabled: true
+
+- name: QNetd | SSH directory of root (the cluster heads authorize their keys for evi cluster qdevice setup)
+  ansible.builtin.file:
+    path: /root/.ssh
+    state: directory
+    mode: "0700"

@@ -1,0 +1,79 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% set base = "/storages/" ~ cluster ~ "/" ~ node ~ "/" ~ sid %}
+{% set kind_titles = {"images": _("диски ВМ"), "rootdir": _("диски контейнеров"), "iso": _("образы ISO"), "vztmpl": _("шаблоны контейнеров"), "backup": _("резервные копии"), "snippets": _("фрагменты"), "import": _("образы для импорта")} %}
+{% block content %}
+<p class="small"><a href="/storages">{{ _("← Хранилища") }}</a></p>
+{{ m.header(_("Хранилище {sid}", sid=sid), _("Кластер {cluster}, узел {node}{value}.", cluster=cluster, node=node, value=(_(", тип {type}", type=(st.type|storage_type)) if st.type else "")), help, actions="storage:" ~ cluster ~ "/" ~ node ~ "/" ~ sid) }}
+{% with scluster=cluster, snode=node, ssid=sid %}{% include "parts/storage_tabs.html" %}{% endwith %}
+{% for e in errors %}<div class="msg err">{{ e }}</div>{% endfor %}
+{% if tab == "summary" %}
+<div class="grid fit">
+<div class="card"><h2>{{ _("Сводка") }}</h2><table class="kv">
+  <tr><th>{{ _("Тип") }}</th><td>{{ (st.type|storage_type) if st.type else "—" }}</td></tr>
+  <tr><th>{{ _("Заполнение") }}</th><td>{% if st.total %}{{ m.meter(100 * (st.used or 0) / st.total, label=_("{used} из {total}", used=(st.used|bytes), total=(st.total|bytes))) }}<div class="small muted">{{ _("свободно {avail}", avail=(st.avail|bytes)) }}</div>{% else %}—{% endif %}</td></tr>
+  <tr><th>{{ _("Содержимое") }}</th><td>{% for k in kinds %}{{ kind_titles.get(k, k) }}{% if not loop.last %}, {% endif %}{% else %}—{% endfor %}</td></tr>
+  <tr><th>{{ _("Состояние") }}</th><td>{% if st.active %}{{ _('<span class="badge ok">активно</span>') }}{% else %}{{ _('<span class="badge warn">не активно</span>') }}{% endif %}{% if st.shared %} {{ _('<span class="pill">общее</span>') }}{% endif %}</td></tr>
+</table></div>
+<div class="card"><h2>{{ _("Узлы") }}</h2>
+{% if where %}<div class="tablewrap"><table>
+  <tr><th>{{ _("Узел") }}</th><th>{{ _("Состояние") }}</th><th>{{ _("Заполнено") }}</th></tr>
+  {% for r in where %}<tr><td><a href="/storages/{{ cluster|data }}/{{ r.node|data }}/{{ sid|data }}">{{ r.node|data }}</a>{% if r.node == node %} <span class="small muted">{{ _("(эта страница)") }}</span>{% endif %}</td><td>{% if r.status == "available" %}{{ _('<span class="badge ok">доступно</span>') }}{% else %}<span class="badge warn">{{ r.status or "?" }}</span>{% endif %}</td><td>{% if r.maxdisk %}{{ m.meter(100 * (r.disk or 0) / r.maxdisk, label=_("{used} из {total}", used=(r.disk|bytes), total=(r.maxdisk|bytes))) }}{% endif %}</td></tr>{% endfor %}
+</table></div>{% else %}{{ m.empty(_("Нет данных об узлах хранилища.")) }}{% endif %}
+</div>
+</div>
+{% elif tab == "vms" %}
+<div class="card"><h2>{{ _("ВМ и контейнеры с дисками на этом хранилище") }}</h2>
+{% if guests %}<div class="tablewrap"><table>
+  <tr><th>{{ _("ВМ") }}</th><th>{{ _("Узел") }}</th><th>{{ _("Состояние") }}</th><th>{{ _("Томов") }}</th><th>{{ _("Размер") }}</th></tr>
+  {% for g in guests %}<tr><td><a href="/guests/{{ cluster|data }}/{{ g.vmid|data }}">{{ g.vmid }}{% if g.name %} · {{ g.name|data }}{% endif %}</a>{% if g.template %} {{ _('<span class="pill">шаблон</span>') }}{% endif %}</td><td>{{ (g.node or "—")|data }}</td><td>{% if g.status %}{{ m.vmstate(g.status) }}{% else %}—{% endif %}</td><td>{{ g.volumes }}</td><td>{{ g.size|bytes }}</td></tr>{% endfor %}
+</table></div>
+{% if node and st.shared %}<p class="small muted">{{ _("Общее хранилище: список одинаков для всех его узлов.") }}</p>{% endif %}
+{% else %}{{ m.empty(_("На этом хранилище нет дисков ВМ и контейнеров.")) }}{% endif %}
+</div>
+{% elif tab == "perms" %}
+<div class="card"><h2>{{ _("Права на это хранилище") }}</h2>
+<p class="small">{{ _("Роли, которые действуют на хранилище: назначенные на всю платформу, на площадку, кластер и сам узел, где оно подключено. Назначаются в разделе «Безопасность».") }}</p>
+{% if not can("security.manage") %}<p class="small">{{ _("Здесь только ваши назначения: все назначения видят администраторы безопасности.") }}</p>{% endif %}
+{% if perms %}<div class="tablewrap"><table>
+  <tr><th>{{ _("Кому") }}</th><th>{{ _("Роль") }}</th><th>{{ _("Где назначена") }}</th></tr>
+  {% for p in perms %}<tr><td class="mono small">{{ p.subject|data }}</td><td>{{ p.role_title }}</td><td>{{ p.where }}</td></tr>{% endfor %}
+</table></div>{% else %}{{ m.empty(_("Назначений, которые действуют на это хранилище, нет.")) }}{% endif %}
+<p class="small muted">{{ _("Учётная запись root@pam всегда имеет роль «Администратор» на всю платформу.") }}{% if legacy_admins %} {{ _("Администраторы EVI (права Sys.Modify и VM.Allocate на «/») — тоже.") }}{% endif %}</p>
+{% if can("security.manage") %}<p><a class="button" href="/security">{{ _("Безопасность") }}</a></p>{% endif %}
+</div>
+{% else %}
+<div class="card row"><div>{{ _("Заполнено {used} из {total}, свободно {avail}", used=st.used|bytes, total=st.total|bytes, avail=st.avail|bytes) }}</div><span class="spacer"></span>
+  <form method="get" action="{{ base|data }}" class="inline-form"><input type="hidden" name="tab" value="content"><select name="content" aria-label="{{ _('содержимое') }}" data-autosubmit><option value="">{{ _("всё содержимое") }}</option>{% for k in kinds %}<option value="{{ k|data }}"{% if content == k %} selected{% endif %}>{{ kind_titles.get(k, k) }}</option>{% endfor %}</select><noscript><button>{{ _("Показать") }}</button></noscript></form></div>
+<div class="card">
+{% if items %}<div class="tablewrap"><table>
+  <thead><tr><th>{{ _("Том") }}</th><th>{{ _("Тип") }}</th><th>{{ _("Формат") }}</th><th>{{ _("Размер") }}</th><th>{{ _("Создан") }}</th><th>{{ _("ВМ") }}</th><th></th></tr></thead>
+  <tbody>{% for i in items %}{% set fname = i.volid|volume_confirm %}<tr><td class="mono small">{{ i.volid|volume }}{% if i.protected %} {{ _('<span class="pill">защищён</span>') }}{% endif %}{% if i.notes %}<div class="muted">{{ i.notes|data }}</div>{% endif %}</td><td>{{ i.content|content }}</td><td>{{ i.format or "" }}</td><td>{{ i.size|bytes }}</td><td class="nowrap">{{ i.ctime|ts if i.ctime else "—" }}</td><td>{% if i.vmid %}<a href="/guests/{{ cluster|data }}/{{ i.vmid|data }}">{{ names.get(i.vmid|int) or (_("ВМ {vmid}", vmid=i.vmid)) }}</a>{% endif %}</td>
+    <td>{% if i.content in ("iso", "vztmpl", "backup", "import", "snippets") %}<form method="post" action="{{ base|data }}/delete" class="inline-form">{{ m.csrf_field(csrf) }}<input type="hidden" name="volid" value="{{ i.volid|data }}"><input type="text" name="confirm" placeholder="{{ _('введите {fname}', fname=fname) }}" size="14" data-match="{{ fname|data }}" data-match-target="del-{{ loop.index|data }}" autocomplete="off"><button class="small danger" id="del-{{ loop.index|data }}">{{ _("Удалить") }}</button></form>{% endif %}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% else %}{{ m.empty(_("Содержимого нет.")) }}{% endif %}
+</div>
+{% if upload_kinds %}
+<div class="grid fit">
+<div class="card"><h2>{{ _("Загрузить по адресу") }}</h2>
+<p class="small muted">{{ _("Узел скачивает файл сам (рекомендуется для больших образов); при указании SHA-256 файл проверяется.") }}</p>
+<form method="post" action="{{ base|data }}/download" class="formgrid">{{ m.csrf_field(csrf) }}
+  <div class="field"><label for="d_url">{{ _("Адрес") }}</label><input id="d_url" type="url" name="url" required placeholder="https://cdimage.debian.org/…/debian-13.iso"></div>
+  <div class="field"><label for="d_ct">{{ _("Тип") }}</label><select id="d_ct" name="content">{% for k in upload_kinds %}<option value="{{ k|data }}">{{ {"iso": _("образ ISO"), "vztmpl": _("шаблон контейнера"), "import": _("образ для импорта")}[k] }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="d_fn">{{ _("Имя файла") }}</label><input id="d_fn" type="text" name="filename" placeholder="{{ _('из адреса') }}"></div>
+  <div class="field"><label for="d_cs">SHA-256</label><input id="d_cs" type="text" name="checksum" pattern="[0-9a-fA-F]{64}"></div>
+  <div class="actions"><button class="primary">{{ _("Загрузить") }}</button></div>
+</form></div>
+<div class="card"><h2>{{ _("Загрузить с компьютера") }}</h2>
+<form method="post" action="{{ base|data }}/upload?_up={{ upload_token(base ~ '/upload')|urlencode|data }}" enctype="multipart/form-data" class="formgrid">
+  {{ m.csrf_field(csrf) }}{# checked from the query (the body is streamed); the field is skipped by the handler #}
+  <div class="field"><label for="u_ct">{{ _("Тип") }}</label><select id="u_ct" name="content">{% for k in upload_kinds %}<option value="{{ k|data }}">{{ {"iso": _("образ ISO"), "vztmpl": _("шаблон контейнера"), "import": _("образ для импорта")}[k] }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="u_f">{{ _("Файл") }}</label><input id="u_f" type="file" name="file" required></div>
+  <div class="actions"><button class="primary">{{ _("Загрузить") }}</button></div>
+</form>
+<p class="small muted">{{ _("Файл передаётся через консоль (проверка SHA-256 на стороне узла).") }}</p></div>
+</div>
+{% endif %}
+{% endif %}
+{% endblock %}

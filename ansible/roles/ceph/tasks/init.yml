@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+- name: Ceph | cluster config present?
+  ansible.builtin.stat:
+    path: /etc/pve/ceph.conf
+  register: ceph_conf
+
+- name: Ceph | evi ceph init
+  ansible.builtin.command:
+    argv: [pveceph, init, --network, "{{ tulpar.components.ceph.public_network }}",
+           --cluster-network, "{{ tulpar.components.ceph.cluster_network }}"]
+  when: not ceph_conf.stat.exists
+  changed_when: true

@@ -1,0 +1,341 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Read-only health/acceptance checks: Proxmox VE nodes and clusters (IDs CLU-NN). Cluster-wide checks run
+# on the head of every PVE cluster against that cluster of the model; availability groups: availability.yml (a
+# closed module, run after this one by tulpar.acceptance — COMPONENTS["cluster"]["more_checks"]).
+- name: Checks | EVI nodes
+  hosts: evi_nodes
+  gather_facts: false
+  tags: [check, cluster]
+  vars:
+    chk_rtt_limit: "{{ tulpar.topology.latency_max_ms | default(5) | float }}"
+  tasks:
+    - name: Checks | nodes  # noqa: ignore-errors
+      ignore_errors: true
+      block:
+        - name: CHECK CLU-01 | Узел доступен по SSH для контроллера
+          ansible.builtin.ping:
+
+        - name: Checks | facts
+          ansible.builtin.command: "{{ item }}"
+          # [1] must run; [4] may be stopped, never failed (a firewall or an HA manager whose start failed after a
+          # power loss looked deliberately stopped — 1.10.0 system test); corosync runs on the nodes of a cluster
+          loop: [pveversion, "systemctl is-active pve-cluster pvedaemon pvestatd pvescheduler",
+                 "chronyc -c tracking", "df -P /",
+                 "systemctl is-failed pve-firewall pve-ha-crm pve-ha-lrm spiceproxy corosync chrony"]
+          register: clu_raw
+          changed_when: false
+          check_mode: false
+          failed_when: false
+
+        - name: CHECK CLU-02 | Установлен EVI 9.x
+          ansible.builtin.assert:
+            that:
+              - clu_raw.results[0].stdout is search('pve-manager/9[.]')
+            success_msg: "{{ clu_raw.results[0].stdout }}"
+            fail_msg: "{{ clu_raw.results[0].stdout | default('evi version недоступен') }}"
+
+        - name: CHECK CLU-03 | Службы EVI активны
+          ansible.builtin.assert:
+            that:
+              - clu_raw.results[1].stdout_lines | length == 4
+              - clu_raw.results[1].stdout_lines | reject('equalto', 'active') | list | length == 0
+              - clu_raw.results[4].stdout_lines | length == 6
+              - "'failed' not in clu_raw.results[4].stdout_lines"
+            success_msg: "все службы active, ни одной failed"
+            fail_msg: >-
+              pve-cluster, pvedaemon, pvestatd, pvescheduler:
+              {{ clu_raw.results[1].stdout_lines | join(', ') }};
+              pve-firewall, pve-ha-crm, pve-ha-lrm, spiceproxy, corosync, chrony:
+              {{ clu_raw.results[4].stdout_lines | join(', ') }}
+              (failed — запуск не удался: evi status, journalctl -b -u СЛУЖБА)
+
+        - name: CHECK CLU-04 | Время синхронизировано (chrony, смещение < 0.5 с)
+          ansible.builtin.assert:
+            that:
+              - clu_raw.results[2].rc == 0
+              - clu_raw.results[2].stdout.split(',') | length >= 14
+              - clu_raw.results[2].stdout.split(',')[2] | int > 0
+              - clu_raw.results[2].stdout.split(',')[13] | trim != 'Not synchronised'
+              - (clu_raw.results[2].stdout.split(',')[4] | float | abs) < 0.5
+            success_msg: >-
+              источник {{ clu_raw.results[2].stdout.split(',')[1] | default('?') }},
+              смещение {{ clu_raw.results[2].stdout.split(',')[4] | default('?') }} с
+            fail_msg: "chrony: {{ clu_raw.results[2].stdout | default(clu_raw.results[2].stderr) }}"
+
+        - name: CHECK CLU-05 | Свободно не менее 10% в корневой ФС
+          ansible.builtin.assert:
+            that:
+              - (clu_raw.results[3].stdout_lines[-1].split()[4] | replace('%', '') | int) <= 90
+            success_msg: "занято {{ clu_raw.results[3].stdout_lines[-1].split()[4] }}"
+            fail_msg: "занято {{ clu_raw.results[3].stdout_lines[-1].split()[4] }}"
+
+        # 1.17.0 (backlog: the automatic part of CLU-15): the screen of the node runs on tty1 of every node — a
+        # container (the condition of the unit) has no screen
+        - name: Checks | the screen of the node
+          ansible.builtin.systemd_service:
+            name: tulpar-dcui.service
+          register: clu_dcui
+          changed_when: false
+          check_mode: false
+          failed_when: false
+
+        - name: CHECK CLU-16 | Экран узла работает на tty1 (tulpar-dcui)
+          vars:
+            clu_dcui_st: "{{ clu_dcui.status | default({}) }}"
+          ansible.builtin.assert:
+            that:
+              - >-
+                clu_dcui_st.ActiveState | default('') == 'active' or
+                (clu_dcui_st.ConditionResult | default('') == 'no' and clu_dcui_st.LoadState | default('') == 'loaded')
+            success_msg: >-
+              {{ 'работает' if clu_dcui_st.ActiveState | default('') == 'active' else 'не запускается: нет экрана
+              (контейнер)' }}
+            fail_msg: >-
+              ActiveState={{ clu_dcui_st.ActiveState | default('?') }}, ConditionResult={{
+              clu_dcui_st.ConditionResult | default('?') }}, LoadState={{ clu_dcui_st.LoadState | default('?') }}
+              — systemctl status tulpar-dcui, journalctl -b -u tulpar-dcui
+
+        # 1.22.0 (docs/STAGE22.md §2.6): the nodes have no web service of the base system (Sergey's decision of 17.11
+        # done to the end on 30.11) — its unit never starts (the drop-in of the node's package), nothing listens on
+        # its port
+        - name: Checks | the web service of the base system
+          ansible.builtin.command: "{{ item }}"
+          loop: ["systemctl is-active pveproxy.service", "ss -Htln sport = :8006"]
+          register: clu_web
+          changed_when: false
+          check_mode: false
+          failed_when: false
+
+        - name: CHECK CLU-18 | Веб-служба базовой системы выключена
+          ansible.builtin.assert:
+            that:
+              - clu_web.results[0].stdout | trim != 'active'
+              - clu_web.results[1].stdout | trim | length == 0
+            success_msg: веб-служба базовой системы не запущена, её порт никто не слушает
+            fail_msg: >-
+              {{ 'веб-служба базовой системы запущена — пакет tulpar узла её выключает: обновите его'
+              if (clu_web.results[0].stdout | trim) == 'active'
+              else 'порт веб-службы базовой системы слушает другой процесс: ' ~ (clu_web.results[1].stdout | trim) }}
+
+        - name: Checks | corosync RTT to the other nodes of the cluster (link0, ping -c 5 -i 0.2)
+          ansible.builtin.include_role:
+            name: evi_cluster
+            tasks_from: rtt
+          when: tulpar.components.cluster.enabled
+
+        - name: CHECK CLU-12 | Задержка corosync внутри кластера в пределах нормы
+          ansible.builtin.assert:
+            that:
+              - chk_rtt.fail | length == 0
+            success_msg: "{{ chk_rtt.text }}"
+            fail_msg: "{{ chk_rtt.text }}"
+          vars:
+            chk_rtt: "{{ evi_cluster_rtt | tulpar_rtt_verdict(chk_rtt_limit) }}"
+          when: tulpar.components.cluster.enabled and (evi_cluster_rtt | default([]) | length > 0)
+
+- name: Checks | clusters
+  hosts: "{{ (tulpar | tulpar_cluster_hosts | join(',')) if tulpar.components.cluster.enabled else 'evi_controller' }}"
+  gather_facts: false
+  tags: [check, cluster]
+  vars:
+    chk_cl: "{{ tulpar | tulpar_cluster_of(inventory_hostname) }}"
+    # nodes expected in the PVE cluster status: the cluster's own nodes (a node without a cluster: all nodes)
+    chk_cl_nodes: "{{ chk_cl.nodes if tulpar.components.cluster.enabled else (tulpar.nodes | map(attribute='name') | list) }}"
+  tasks:
+    - name: Checks | cluster-wide  # noqa: ignore-errors
+      ignore_errors: true
+      block:
+        - name: Checks | cluster status
+          ansible.builtin.command: pvesh get /cluster/status --output-format json
+          register: clu_status
+          changed_when: false
+          check_mode: false
+
+        - name: CHECK CLU-06 | Все узлы seed видны и онлайн
+          ansible.builtin.assert:
+            that:
+              - (chk_cl_nodes | difference(clu_status.stdout | from_json
+                 | selectattr('type', 'equalto', 'node') | selectattr('online', 'equalto', 1) | map(attribute='name') | list))
+                | length == 0
+            success_msg: "онлайн: {{ clu_status.stdout | from_json | selectattr('type', 'equalto', 'node') | map(attribute='name') | join(', ') }}"
+            fail_msg: >-
+              нет онлайн: {{ chk_cl_nodes | difference(clu_status.stdout | from_json
+              | selectattr('type', 'equalto', 'node') | selectattr('online', 'equalto', 1) | map(attribute='name') | list)
+              | join(', ') }}
+
+        - name: CHECK CLU-07 | Кластер имеет кворум
+          ansible.builtin.assert:
+            that:
+              - (clu_status.stdout | from_json | selectattr('type', 'equalto', 'cluster') | first).quorate | int == 1
+            success_msg: "кластер {{ (clu_status.stdout | from_json | selectattr('type', 'equalto', 'cluster') | first).name }}: кворум есть"
+            fail_msg: "кворума нет"
+          when: tulpar.components.cluster.enabled
+
+        - name: Checks | HA manager
+          ansible.builtin.command: ha-manager status
+          register: clu_ha
+          changed_when: false
+          check_mode: false
+          failed_when: false
+          when: tulpar.components.cluster.enabled
+
+        - name: CHECK CLU-08 | HA-менеджер в рабочем состоянии
+          ansible.builtin.assert:
+            that:
+              - clu_ha.rc == 0
+              - clu_ha.stdout is search('quorum OK')
+            success_msg: "{{ clu_ha.stdout_lines | first | default('') }}"
+            fail_msg: "{{ clu_ha.stdout | default(clu_ha.stderr) }}"
+          when: tulpar.components.cluster.enabled
+
+        - name: CHECK CLU-11 | Кластеры и состав их узлов соответствуют seed
+          ansible.builtin.assert:
+            that:
+              - clu_status.stdout | from_json | tulpar_cluster_mismatch(chk_cl) | length == 0
+            success_msg: "кластер {{ chk_cl.name }}: узлы {{ chk_cl.nodes | join(', ') }} — как в seed"
+            fail_msg: "кластер {{ chk_cl.name }}: {{ clu_status.stdout | from_json | tulpar_cluster_mismatch(chk_cl) | join('; ') }}"
+          when: tulpar.components.cluster.enabled
+
+        - name: Checks | corosync configuration
+          ansible.builtin.slurp:
+            src: /etc/pve/corosync.conf
+          register: clu_corosync
+          when: tulpar.components.cluster.enabled and (chk_cl.sites | length > 1)
+
+        - name: CHECK CLU-13 | Кворум сохраняется при отказе любой одной площадки
+          ansible.builtin.assert:
+            that:
+              - chk_loss.survives_any_site_loss
+              - chk_loss.unassigned | length == 0
+            success_msg: "кластер {{ chk_cl.name }}: {{ chk_loss.text }}"
+            fail_msg: >-
+              кластер {{ chk_cl.name }}: {{ chk_loss.text }}{{ ('; узлы вне площадок seed: ' ~ (chk_loss.unassigned | join(', ')))
+              if chk_loss.unassigned | length > 0 else '' }}
+          vars:
+            chk_loss: "{{ clu_corosync.content | b64decode | tulpar_corosync | tulpar_site_loss(chk_cl.sites) }}"
+          when: tulpar.components.cluster.enabled and (chk_cl.sites | length > 1)
+
+- name: Checks | Ozek console on the controller
+  hosts: evi_controller
+  gather_facts: false
+  tags: [check, cluster]
+  tasks:
+    - name: Checks | console  # noqa: ignore-errors
+      ignore_errors: true
+      block:
+        - name: Checks | Tulpar web console
+          ansible.builtin.uri:
+            url: "https://127.0.0.1:8443/api/session"
+            validate_certs: false
+            return_content: true
+          register: clu_ui
+          failed_when: false
+
+        - name: CHECK CLU-09 | Консоль администрирования Ozek отвечает по HTTPS (8443)
+          ansible.builtin.assert:
+            that:
+              - clu_ui.status | default(0) == 200
+            success_msg: "HTTP {{ clu_ui.status }}"
+            fail_msg: "HTTP {{ clu_ui.status | default('нет ответа') }} {{ clu_ui.msg | default('') }}"
+
+        - name: Checks | Ozek monitor freshness
+          ansible.builtin.command:
+            argv: [python3, -c, "from ozek.monitor.store import Store; s = Store(); l = s.latest(); print(int(l['age_s']) if l else -1)"]
+          register: clu_mon
+          changed_when: false
+          check_mode: false
+          failed_when: false
+
+        - name: Checks | Ozek monitor service
+          ansible.builtin.command: systemctl is-active ozek-monitor  # noqa: command-instead-of-module
+          register: clu_mon_svc
+          changed_when: false
+          check_mode: false
+          failed_when: false
+
+        - name: CHECK CLU-10 | Служба мониторинга Ozek работает, данные свежие (не старше 5 минут)
+          ansible.builtin.assert:
+            that:
+              - clu_mon_svc.stdout | trim == 'active'
+              - clu_mon.rc == 0
+              - (clu_mon.stdout | trim | int) >= 0
+              - (clu_mon.stdout | trim | int) < 300
+            success_msg: "ozek-monitor: active, последний снимок {{ clu_mon.stdout | trim }} с назад"
+            fail_msg: >-
+              ozek-monitor: {{ clu_mon_svc.stdout | trim }}, возраст снимка:
+              {{ clu_mon.stdout | trim if clu_mon.rc == 0 else (clu_mon.stderr | default('') | trim)[-200:] }}
+
+        - name: Checks | the service console (docs/STAGE18.md §6)
+          ansible.builtin.uri:
+            url: "https://127.0.0.1:5480/login"
+            validate_certs: false
+            return_content: false
+          register: clu_svc
+          failed_when: false
+
+        - name: CHECK CLU-17 | Сервисная консоль Ozek отвечает по HTTPS (5480)
+          ansible.builtin.assert:
+            that:
+              - clu_svc.status | default(0) == 200
+            success_msg: "HTTP {{ clu_svc.status }}"
+            fail_msg: "HTTP {{ clu_svc.status | default('нет ответа') }} {{ clu_svc.msg | default('') }}"
+
+        - name: Checks | the integration API service (1.24.0)
+          ansible.builtin.command: systemctl is-active ozek-api  # noqa: command-instead-of-module
+          register: clu_api_svc
+          changed_when: false
+          check_mode: false
+          failed_when: false
+
+        - name: Checks | the integration API
+          ansible.builtin.uri:
+            url: "https://127.0.0.1:{{ (tulpar.api | default({})).port | default(8444) }}/api/v1"
+            validate_certs: false
+            return_content: true
+          register: clu_api
+          failed_when: false
+
+        - name: CHECK CLU-20 | Интеграционный API работает на контроллере (ozek-api)
+          ansible.builtin.assert:
+            that:
+              - clu_api_svc.stdout | trim == 'active'
+              - clu_api.status | default(0) == 200
+              - (clu_api.json | default({})).api | default('') == 'v1'
+            success_msg: >-
+              ozek-api: active; https://127.0.0.1:{{ (tulpar.api | default({})).port | default(8444) }}/api/v1 — HTTP 200
+            fail_msg: >-
+              ozek-api: {{ clu_api_svc.stdout | trim }};
+              {{ ('HTTP ' ~ clu_api.status) if clu_api.status | default(-1) > 0 else 'нет ответа' }}
+              {{ clu_api.msg | default('') }}
+
+- name: Checks | package integrity of the nodes (защита кода 1.23.0)
+  hosts: evi_nodes
+  gather_facts: false
+  tags: [check, integrity]
+  tasks:
+    - name: Checks | integrity  # noqa: ignore-errors
+      ignore_errors: true
+      block:
+        - name: Checks | package integrity of the node
+          ansible.builtin.command:
+            argv: [tulpar, verify, --json]
+          register: chk_integ_raw
+          changed_when: false
+          check_mode: false
+          failed_when: chk_integ_raw.rc not in [0, 1, 2] or not chk_integ_raw.stdout.startswith('{')
+
+        - name: CHECK CLU-19 | Целостность пакетов узла не нарушена
+          ansible.builtin.assert:
+            that:
+              - chk_integ.ok != false
+            success_msg: >-
+              {{ ('целостность в порядке (поставка ' + (chk_integ.delivery | default('?')) + ', сборка '
+                 + (chk_integ.build | default('?')) + ')') if chk_integ.ok
+                 else 'подписанного перечня нет — установка из исходников' }}
+            fail_msg: "целостность нарушена: {{ chk_integ.problems | join('; ') }}"
+          vars:
+            chk_integ: "{{ chk_integ_raw.stdout | from_json }}"
+
+- name: Checks | hardware of the nodes (HW-NN)
+  ansible.builtin.import_playbook: hardware.yml

@@ -1,0 +1,11 @@
+Tulpar VE — the free edition (the open core)
+
+The files of Tulpar VE in this tree are under the Business Source License 1.1 (LICENSE). Files of others the
+console carries keep their own licences; their notices and licence texts are in their folders:
+
+  src/ozek/web/static/novnc/          noVNC — MPL-2.0; its vendor/pako — MIT and Zlib (COPYRIGHT, LICENSE-MPL-2.0)
+  src/ozek/web/static/vendor/echarts/ Apache ECharts — Apache-2.0, parts of d3.js BSD-3-Clause (LICENSE, NOTICE)
+  src/ozek/web/static/vendor/fonts/   Inter, Manrope, Montserrat, Unbounded, JetBrains Mono — OFL-1.1 (LICENSE-*)
+
+The closed modules of the commercial edition are not in this tree: the core asks for them by name and works
+without them. The base platform EVI and the packages of the distribution keep their own licences.

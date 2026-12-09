@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: BUSL-1.1
+[Unit]
+Description=Ozek monitor (Tulpar): metrics, alerts, periodic checks, scheduled reports
+After=network-online.target pve-cluster.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/ozek monitor run
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=90
+KillMode=mixed
+UMask=0027
+Nice=5
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+Environment=PYTHONUNBUFFERED=1
+# Hardening. The service runs as root on purpose: pvesh/ceph read /etc/pve/priv, the periodic
+# checks run ansible-playbook (local connection on the controller + SSH as root to the nodes with
+# /etc/tulpar/ssh/id_ed25519), notifications use /usr/sbin/sendmail (postfix).
+# * NoNewPrivileges=yes is safe: nothing needs setuid/setgid. postfix's postdrop is setgid
+#   "postdrop" only so that unprivileged users can queue mail; run by root it writes to
+#   /var/spool/postfix/maildrop through root's own permissions (verified on the PVE 9.2 userland).
+# * ProtectSystem=full makes /usr, /boot, /efi and /etc read-only; /etc/tulpar stays writable for
+#   secrets.json (tulpar.secrets.ensure_site may add a newly introduced secret). /var (database,
+#   reports, ansible state) and /root (~/.ansible) stay writable, so ProtectHome is NOT used.
+# * PrivateTmp=yes: ansible work directories are created with tempfile under the private /tmp.
+NoNewPrivileges=yes
+ProtectSystem=full
+ReadWritePaths=/etc/tulpar
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

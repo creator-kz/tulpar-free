@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: BUSL-1.1
+[Unit]
+Description=Tulpar metrics agent (vmagent): local exporters and the platform metric push to the TSDB replicas
+Documentation=file:///usr/share/doc/tulpar/ru/METRICS.md
+After=network-online.target pve-cluster.service
+Wants=network-online.target
+# written by `tulpar metrics tick` from /etc/pve/priv/tulpar/metrics.json; removed when the document is gone
+ConditionPathExists=/etc/tulpar-metrics/vmagent.env
+
+[Service]
+Type=simple
+User=_victoria-metrics
+Group=_victoria-metrics
+EnvironmentFile=/etc/tulpar-metrics/vmagent.env
+ExecStart=/usr/bin/vmagent $VMAGENT_ARGS
+Restart=always
+RestartSec=5
+LimitNOFILE=65536
+# a guest-heavy node never starves for the agent: bounded memory, low CPU weight; the queue is on disk
+MemoryHigh=384M
+MemoryMax=512M
+CPUWeight=50
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/tulpar-metrics
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

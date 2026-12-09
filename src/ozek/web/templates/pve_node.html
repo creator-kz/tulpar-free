@@ -1,0 +1,54 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<p class="small"><a href="/nodes">{{ _("← Узлы") }}</a></p>
+{{ m.header(_("Узел {name}", name=name), _("Кластер {cluster}{site}.", cluster=cluster, site=((_(", площадка {site}", site=site)) if site else "")), help, actions="node:" ~ cluster ~ "/" ~ name) }}
+{% with ncluster=cluster, nname=name %}{% include "parts/node_tabs.html" %}{% endwith %}
+{% for e in errors %}<div class="msg err">{{ e }}</div>{% endfor %}
+{% if tab == "perms" %}
+<div class="card"><h2>{{ _("Права на этот узел") }}</h2>
+<p class="small">{{ _("Роли, которые действуют на узел и его ВМ: назначенные на всю платформу, на его площадку, кластер и на сам узел. Назначаются в разделе «Безопасность».") }}</p>
+{% if not can("security.manage") %}<p class="small">{{ _("Здесь только ваши назначения: все назначения видят администраторы безопасности.") }}</p>{% endif %}
+{% if perms %}<div class="tablewrap"><table>
+  <tr><th>{{ _("Кому") }}</th><th>{{ _("Роль") }}</th><th>{{ _("Где назначена") }}</th></tr>
+  {% for p in perms %}<tr><td class="mono small">{{ p.subject|data }}</td><td>{{ p.role_title }}</td><td>{{ p.where }}</td></tr>{% endfor %}
+</table></div>{% else %}{{ m.empty(_("Назначений, которые действуют на этот узел, нет.")) }}{% endif %}
+<p class="small muted">{{ _("Учётная запись root@pam всегда имеет роль «Администратор» на всю платформу.") }}{% if legacy_admins %} {{ _("Администраторы EVI (права Sys.Modify и VM.Allocate на «/») — тоже.") }}{% endif %}</p>
+{% if can("security.manage") %}<p><a class="button" href="/security">{{ _("Безопасность") }}</a></p>{% endif %}
+</div>
+{% else %}
+<div class="grid fit">
+<div class="card"><h2>{{ _("Сводка") }}</h2><table class="kv">
+  <tr><th>{{ _("Версия") }}</th><td class="small">{{ st.pveversion|evi_version }}</td></tr>
+  <tr><th>{{ _("Ядро") }}</th><td class="small">{{ (st["current-kernel"].release if st["current-kernel"] else st.kversion)|kernel }}</td></tr>
+  <tr><th>{{ _("Процессор") }}</th><td>{% if st.cpuinfo %}{{ _("{model}, {sockets} × {cores} ядер, {cpus} потоков", model=st.cpuinfo.model, sockets=st.cpuinfo.sockets, cores=st.cpuinfo.cores, cpus=st.cpuinfo.cpus) }}{% endif %}{% if st.cpu is defined and st.cpu is not none %}<div>{{ m.meter(100 * st.cpu) }}</div>{% endif %}</td></tr>
+  <tr><th>{{ _("Память") }}</th><td>{% if st.memory %}{{ m.meter(100 * st.memory.used / (st.memory.total or 1), label=_("{used} из {total}", used=(st.memory.used|bytes), total=(st.memory.total|bytes))) }}{% endif %}</td></tr>
+  <tr><th>{{ _("Нагрузка") }}</th><td>{% for x in st.loadavg or [] %}{{ num(x, 2) }}{% if not loop.last %} {% endif %}{% endfor %}</td></tr>
+  <tr><th>{{ _("Время работы") }}</th><td>{{ st.uptime|dur if st.uptime else "—" }}</td></tr>
+</table></div>
+<div class="card"><h2>{{ _("Питание") }}</h2>
+<p class="small">{{ _('Перед перезагрузкой переведите узел в режим обслуживания (<a href="/drs">DRS</a>): ВМ будут перенесены заранее. Консоль не выключит узел, если кластер потеряет кворум или идёт задача платформы.') }}</p>
+{% if console_node %}<div class="msg warn">{{ _("Это узел консоли Ozek: пока он перезагружается, консоль недоступна.") }}</div>{% endif %}
+{% if running %}<p class="small">{{ _("На узле работающих ВМ: {running} —", running=running|length) }} {% for g in running[:8] %}{{ g.name or (_("ВМ {vmid}", vmid=g.vmid)) }}{% if not loop.last %}, {% endif %}{% endfor %}{% if running|length > 8 %} …{% endif %}{{ _(". Перезагрузка или выключение узла остановит их.") }}</p>{% endif %}
+{% for cmd, t in [("reboot", _("Перезагрузить")), ("shutdown", _("Выключить"))] %}
+<form method="post" action="/nodes/{{ cluster|data }}/{{ name|data }}/power" class="inline-form">{{ m.csrf_field(csrf) }}<input type="hidden" name="command" value="{{ cmd|data }}"><input type="text" name="confirm" placeholder="{{ _('введите {name}', name=name) }}" size="12" data-match="{{ name|data }}" data-match-target="np-{{ cmd|data }}" autocomplete="off">{% if running %}<label class="small"><input type="checkbox" name="stop_guests" value="1"> {{ _("остановить работающие ВМ") }}</label>{% endif %}<button class="danger" id="np-{{ cmd|data }}">{{ t }}</button></form>
+{% endfor %}
+</div>
+</div>
+<div class="card"><h2>{{ _("Службы") }}</h2>
+{% if services %}<div class="tablewrap"><table class="small"><thead><tr><th>{{ _("Служба") }}</th><th>{{ _("Описание") }}</th><th>{{ _("Состояние") }}</th></tr></thead>
+<tbody>{% for s in services %}{% set sname = s.name or s.service %}<tr><td>{{ sname|service }}</td><td>{{ s.desc if sname|service == sname else "" }}</td><td>{{ m.badge("succeeded" if s.state == "running" else ("muted" if s.state in ("disabled", "not-installed") or s["unit-state"] == "masked" else "failed"), s.state) }}</td></tr>{% endfor %}</tbody></table></div>
+{% else %}{{ m.empty(_("Нет данных.")) }}{% endif %}
+</div>
+<div class="card"><h2>{{ _("Сеть") }}</h2>
+{% if network %}<div class="tablewrap"><table class="small"><thead><tr><th>{{ _("Интерфейс") }}</th><th>{{ _("Тип") }}</th><th>{{ _("Адрес") }}</th><th>{{ _("Порты / VLAN") }}</th><th>{{ _("Активен") }}</th><th>{{ _("Комментарий") }}</th></tr></thead>
+<tbody>{% for i in network %}<tr><td class="mono">{{ i.iface }}</td><td>{{ i.type }}</td><td class="mono">{{ i.cidr or i.address or "" }}{% if i.gateway %} gw {{ i.gateway }}{% endif %}</td><td class="mono">{{ i.bridge_ports or i.slaves or i["vlan-raw-device"] or "" }}</td><td>{{ _("да") if i.active else _("нет") }}</td><td>{{ (i.comments or "")|data }}</td></tr>{% endfor %}</tbody></table></div>
+{% else %}{{ m.empty(_("Нет данных.")) }}{% endif %}
+</div>
+<div class="card"><h2>{{ _("Последние задачи") }}</h2>
+{% if tasks %}<table class="small"><tbody>{% for t in tasks %}<tr><td class="nowrap">{{ t.starttime|ts }}</td><td><a href="/tasks/{{ cluster|data }}/{{ t.node|data }}/{{ t.upid|urlencode|data }}">{{ t.type|task }}</a></td><td>{{ t.id or "" }}</td><td>{{ t.user }}</td><td>{% if not t.endtime %}{{ m.badge("running") }}{% elif t.status == "OK" %}{{ m.badge("succeeded", "OK") }}{% else %}<span class="badge crit">{{ t.status }}</span>{% endif %}</td></tr>{% endfor %}</tbody></table>
+{% else %}{{ m.empty(_("Задач нет.")) }}{% endif %}
+</div>
+{% endif %}
+{% endblock %}

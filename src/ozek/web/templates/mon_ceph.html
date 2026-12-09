@@ -1,0 +1,20 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header("Ceph", _("Состояние распределённого хранилища: здоровье кластера, OSD, группы размещения (PG), заполнение.")) }}
+{% include "parts/montabs.html" %}
+{% if not has_snap %}<div class="msg warn">{{ _("Нет данных мониторинга.") }}</div>{% elif gap %}<div class="msg warn">{{ gap }}</div>{% elif not ceph %}<div class="msg info">{{ _("Ceph на площадке не используется.") }}</div>{% else %}
+<div class="status-banner {{ ({'HEALTH_OK': 'ok', 'HEALTH_WARN': 'warn', 'HEALTH_ERR': 'crit'}.get(ceph.health, 'nodata'))|data }}">{{ ceph.health }}</div>
+<div class="tiles">
+<div class="tile {{ ('ok' if ceph.osd_up == ceph.osd_total and ceph.osd_in == ceph.osd_total else 'warn')|data }}"><div class="v">{{ ceph.osd_up }} / {{ ceph.osd_total }}</div><div class="k">OSD up (in: {{ ceph.osd_in }})</div></div>
+<div class="tile {{ ('ok' if ceph.pgs_clean == ceph.pgs_total else 'warn')|data }}"><div class="v">{{ ceph.pgs_clean }} / {{ ceph.pgs_total }}</div><div class="k">PG active+clean</div></div>
+<div class="tile ok"><div class="v">{{ ceph.used_pct|pct(1) }}</div><div class="k">{{ _("заполнено ({used} из {total})", used=ceph.used|bytes, total=ceph.total|bytes) }}</div></div>
+<div class="tile {{ ('ok' if ceph.quorum|length == ceph.mons|length else 'warn')|data }}"><div class="v">{{ ceph.quorum|length }} / {{ ceph.mons|length }}</div><div class="k">{{ _("мониторов в кворуме") }}</div></div>
+</div>
+{% if ceph.checks %}<div class="card"><h2>{{ _("Замечания Ceph") }}</h2><table><tr><th>{{ _("Код") }}</th><th>{{ _("Важность") }}</th><th>{{ _("Описание") }}</th></tr>
+{% for c in ceph.checks %}<tr><td class="mono">{{ c.code }}</td><td>{{ m.badge("warning" if c.severity == "HEALTH_WARN" else "critical") }}</td><td>{{ c.summary }}</td></tr>{% endfor %}</table></div>{% endif %}
+{{ m.ranges(rng, "/monitoring/ceph") }}
+<div class="cols"><div class="card"><h3>{{ _("Состояние (0 — OK, 1 — WARN, 2 — ERR)") }}</h3>{{ health }}</div><div class="card"><h3>{{ _("Заполнение кластера, %") }}</h3>{{ used }}</div><div class="card"><h3>PG active+clean, %</h3>{{ pgs }}</div></div>
+{% endif %}
+{% endblock %}

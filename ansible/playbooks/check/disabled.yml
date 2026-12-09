@@ -1,0 +1,226 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Verifies that a component is really switched off after "disable" (used by the acceptance cycle).
+# Requires -e tulpar_check_component=<name>; the model must describe the component (forced enabled).
+- name: Checks | component is disabled
+  hosts: evi_controller
+  gather_facts: false
+  tags: [check]
+  vars:
+    chk_comp: "{{ tulpar_check_component }}"
+    chk_guests: "{{ tulpar | tulpar_component_guests(chk_comp) }}"
+  tasks:
+    - name: Checks | disabled state  # noqa: ignore-errors
+      ignore_errors: true
+      block:
+        - name: Checks | guests in the cluster
+          ansible.builtin.command: pvesh get /cluster/resources --type vm --output-format json
+          register: chk_dis_res
+          changed_when: false
+          check_mode: false
+
+        - name: CHECK GEN-01 | Виртуальные машины компонента остановлены
+          ansible.builtin.assert:
+            that:
+              - chk_guests | tulpar_guests_running(chk_dis_res.stdout | from_json) | length == 0
+            success_msg: "остановлены: {{ chk_guests | map(attribute='name') | join(', ') }}"
+            fail_msg: "работают: {{ chk_guests | tulpar_guests_running(chk_dis_res.stdout | from_json) | join(', ') }}"
+          when: chk_guests | length > 0
+
+        - name: CHECK GEN-02 | Виртуальные машины сохранены (режим «отключить» не удаляет данные)
+          ansible.builtin.assert:
+            that:
+              - chk_guests | tulpar_guests_missing(chk_dis_res.stdout | from_json) | length == 0
+            success_msg: "сохранены: {{ chk_guests | map(attribute='vmid') | join(', ') }}"
+            fail_msg: "отсутствуют: {{ chk_guests | tulpar_guests_missing(chk_dis_res.stdout | from_json) | join(', ') }}"
+          when: chk_guests | length > 0
+
+        - name: Checks | migrator gate
+          ansible.builtin.command:
+            argv: [python3, -c, "import sys; from tulpar.lifecycle import is_enabled; sys.exit(3 if is_enabled('migrator') else 0)"]
+          register: chk_dis_mig
+          changed_when: false
+          check_mode: false
+          failed_when: false
+          when: chk_comp == 'migrator'
+
+        - name: CHECK GEN-04 | Мастер миграции закрыт (API и CLI отвечают «отключено»)
+          ansible.builtin.assert:
+            that:
+              - chk_dis_mig.rc == 0
+            success_msg: "шлюз мигратора: отключён"
+            fail_msg: "шлюз мигратора: включён (rc={{ chk_dis_mig.rc }}) {{ chk_dis_mig.stderr | default('') }}"
+          when: chk_comp == 'migrator'
+
+# every PVE cluster has its own SDN configuration: checked on each cluster head
+- name: Checks | SDN zones removed on every cluster
+  hosts: "{{ (tulpar | tulpar_cluster_hosts | join(',')) if tulpar.components.cluster.enabled else 'evi_controller' }}"
+  gather_facts: false
+  tags: [check]
+  vars:
+    chk_dis_sdn_zones: "{{ (tulpar | tulpar_sdn_for(inventory_hostname)).zones | map(attribute='id') | list }}"
+  tasks:
+    - name: Checks | SDN state  # noqa: ignore-errors
+      ignore_errors: true
+      when: tulpar_check_component == 'sdn'
+      block:
+        - name: Checks | SDN zones
+          ansible.builtin.command: pvesh get /cluster/sdn/zones --output-format json
+          register: chk_dis_zones
+          changed_when: false
+          check_mode: false
+
+        - name: CHECK GEN-03 | Зоны SDN площадки удалены из конфигурации
+          ansible.builtin.assert:
+            that:
+              - chk_dis_sdn_zones | intersect(chk_dis_zones.stdout | from_json | map(attribute='zone') | list) | length == 0
+            success_msg: "зон площадки нет"
+            fail_msg: "остались: {{ chk_dis_sdn_zones | intersect(chk_dis_zones.stdout | from_json | map(attribute='zone') | list) | join(', ') }}"
+
+# SDN fabric: gone from the configuration of the cluster, its WireGuard and dummy interfaces gone from every node
+- name: Checks | SDN fabric removed
+  hosts: evi_nodes
+  gather_facts: false
+  tags: [check]
+  vars:
+    chk_dis_fab: "{{ tulpar | tulpar_fabric_for(inventory_hostname) }}"
+  tasks:
+    - name: Checks | SDN fabric state  # noqa: ignore-errors
+      ignore_errors: true
+      when: tulpar_check_component == 'sdn' and chk_dis_fab | length > 0
+      block:
+        - name: Checks | fabrics of the cluster and links of the node
+          ansible.builtin.command: "{{ item }}"
+          loop:
+            - pvesh get /cluster/sdn/fabrics/fabric --output-format json
+            - ip -j link show
+          register: chk_dis_fab_raw
+          changed_when: false
+          check_mode: false
+
+        - name: CHECK GEN-08 | Сетевая фабрика SDN tulpar удалена, её интерфейсов (WireGuard, dummy_tulpar) на узле нет
+          ansible.builtin.assert:
+            that:
+              - chk_dis_fab_left | length == 0
+            success_msg: "фабрики tulpar нет в конфигурации SDN, интерфейсов фабрики на узле нет"
+            fail_msg: "{{ chk_dis_fab_left | join('; ') }}"
+          vars:
+            chk_dis_fab_left: >-
+              {{ chk_dis_fab | tulpar_fabric_leftovers(inventory_hostname, chk_dis_fab_raw.results[0].stdout,
+                 chk_dis_fab_raw.results[1].stdout) }}
+
+- name: Checks | Ceph services stopped
+  hosts: evi_nodes
+  gather_facts: false
+  tags: [check]
+  tasks:
+    - name: Checks | Ceph on node  # noqa: ignore-errors
+      ignore_errors: true
+      when: tulpar_check_component == 'ceph'
+      block:
+        - name: Checks | ceph.target state  # noqa: command-instead-of-module
+          ansible.builtin.command: systemctl is-active ceph.target
+          register: chk_dis_ceph
+          changed_when: false
+          check_mode: false
+          failed_when: false
+
+        - name: CHECK GEN-05 | Службы Ceph остановлены на узле
+          ansible.builtin.assert:
+            that:
+              - chk_dis_ceph.stdout | trim != 'active'
+            success_msg: "ceph.target: {{ chk_dis_ceph.stdout | trim }}"
+            fail_msg: "ceph.target: {{ chk_dis_ceph.stdout | trim }}"
+
+# SAN: PVE storages gone (the volume groups and data stay on the LUNs), Tulpar sessions closed
+- name: Checks | SAN storages removed and sessions closed
+  hosts: evi_nodes
+  gather_facts: false
+  tags: [check]
+  vars:
+    chk_dis_san_owned: "{{ tulpar | tulpar_san_owned_luns(inventory_hostname) }}"
+    chk_dis_san_node: "{{ tulpar | tulpar_san_for(inventory_hostname) }}"
+  tasks:
+    - name: Checks | SAN state  # noqa: ignore-errors
+      ignore_errors: true
+      when: tulpar_check_component == 'san'
+      block:
+        - name: Checks | EVI storages of the cluster
+          ansible.builtin.command: pvesh get /storage --output-format json
+          register: chk_dis_san_st
+          changed_when: false
+          check_mode: false
+          when: chk_dis_san_owned | length > 0
+
+        - name: CHECK GEN-06 | Хранилища СХД сняты с EVI (группы томов и данные на LUN сохраняются)
+          ansible.builtin.assert:
+            that:
+              - chk_dis_san_left | length == 0
+            success_msg: "сняты: {{ chk_dis_san_owned | map(attribute='storage_id') | join(', ') }}"
+            fail_msg: "остались: {{ chk_dis_san_left | join(', ') }}"
+          vars:
+            chk_dis_san_left: >-
+              {{ chk_dis_san_owned | map(attribute='storage_id')
+                 | intersect(chk_dis_san_st.stdout | from_json | map(attribute='storage') | list) | list }}
+          when: chk_dis_san_owned | length > 0
+
+        - name: Checks | sessions of the node
+          ansible.builtin.command:
+            argv: [tulpar, san, sessions, --json]
+          register: chk_dis_san_sess
+          changed_when: false
+          check_mode: false
+          failed_when: chk_dis_san_sess.stdout is not match('^\{')
+          when: (chk_dis_san_node.iscsi | length > 0) or (chk_dis_san_node.nvmeof | length > 0)
+
+        - name: CHECK GEN-07 | Сеансы iSCSI и NVMe-oF компонента СХД закрыты
+          ansible.builtin.assert:
+            that:
+              - chk_dis_san_node.iscsi | tulpar_san_open_sessions(chk_dis_san_node.nvmeof, chk_dis_san_sess.stdout) | length == 0
+            success_msg: "сеансов целей seed нет"
+            fail_msg: "открыты: {{ chk_dis_san_node.iscsi | tulpar_san_open_sessions(chk_dis_san_node.nvmeof, chk_dis_san_sess.stdout) | join(', ') }}"
+          when: (chk_dis_san_node.iscsi | length > 0) or (chk_dis_san_node.nvmeof | length > 0)
+
+- name: Checks | HostStore disabled
+  hosts: evi_nodes
+  gather_facts: false
+  tags: [check]
+  vars:
+    chk_dis_hs_owned: "{{ tulpar | tulpar_hoststore_owned(inventory_hostname) }}"
+    chk_dis_hs_node: "{{ tulpar | tulpar_hoststore_node(inventory_hostname) }}"
+  tasks:
+    - name: Checks | HostStore state  # noqa: ignore-errors
+      ignore_errors: true
+      when: tulpar_check_component == 'hoststore'
+      block:
+        - name: Checks | EVI storages of the cluster
+          ansible.builtin.command: pvesh get /storage --output-format json
+          register: chk_dis_hs_st
+          changed_when: false
+          check_mode: false
+          when: chk_dis_hs_owned is mapping
+
+        - name: CHECK GEN-09 | Хранилище HostStore снято с EVI (тома и данные на дисках сохраняются)
+          ansible.builtin.assert:
+            that:
+              - chk_dis_hs_owned.storage_id not in (chk_dis_hs_st.stdout | from_json | map(attribute='storage') | list)
+            success_msg: "снято: {{ chk_dis_hs_owned.storage_id }}"
+            fail_msg: "осталось: {{ chk_dis_hs_owned.storage_id }}"
+          when: chk_dis_hs_owned is mapping
+
+        - name: Checks | hstr-node service
+          ansible.builtin.command:
+            argv: [systemctl, is-active, hstr-node]
+          register: chk_dis_hs_svc
+          changed_when: false
+          failed_when: false
+          check_mode: false
+          when: chk_dis_hs_node is mapping
+
+        - name: CHECK GEN-10 | Узел HostStore остановлен, его диски и реестр томов на месте
+          ansible.builtin.assert:
+            that:
+              - chk_dis_hs_svc.stdout | trim != 'active'
+            success_msg: "hstr-node: {{ chk_dis_hs_svc.stdout | trim }}"
+            fail_msg: "hstr-node всё ещё работает"
+          when: chk_dis_hs_node is mapping

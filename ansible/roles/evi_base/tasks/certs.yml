@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# The keys and certificates of a node that is not yet in a cluster — first of all in the deployment (main.yml: the
+# controller's service token copies the node's CA right after, 10-evi-base.yml) and again before the cluster is created
+# or joined (evi_cluster: create.yml, join_add.yml). A first boot cut short (a power cut, a very slow machine) can
+# leave them empty files (or none) — EVI makes them only when the file does not exist: `pvecm create` stops with
+# «Could not find private key», the copy of the CA fails, the web service of EVI has no certificate, an empty sign-in
+# key (authkey) would become the cluster's (the PXE lab of 1.15.0, docs/STAGE15.md §9, 36). Only on a node without a
+# corosync configuration: /etc/pve is then its own; in a cluster it is the cluster's, and nothing of it is made again
+# from here. Without the configuration file system of EVI (pmxcfs: /etc/pve is then an empty folder) every file would
+# look missing and `pvecm updatecerts` would fail with a socket error — said plainly instead.
+# `openssl genrsa` creates its file empty and fills it at the end: an empty key may be one being made (EVI's web service
+# at its first start, the first boot of Tulpar — tulpar.pvecerts — or another run of this). One lock with the first
+# boot (/run/tulpar-pvecerts.lock), a wait (up to 20 min, the lock's and this one together) while a `pvecm updatecerts`
+# or an `openssl genrsa` of the node runs, then the files are read; the web service of EVI is stopped while they are
+# made (the CD lab of 1.15.0, §9, 42). A whole node is not touched: `pvecm updatecerts --force` would issue it a new
+# certificate (§9, 43).
+- name: Base | the configuration file system of EVI on the node
+  ansible.builtin.stat:
+    path: /etc/pve/.version
+    get_checksum: false
+  register: evi_base_pmxcfs
+
+- name: Base | the configuration file system of EVI runs (pve-cluster)
+  ansible.builtin.assert:
+    that:
+      - evi_base_pmxcfs.stat.exists
+    fail_msg: >-
+      Узел {{ inventory_hostname }}: не работает файловая система конфигурации EVI (/etc/pve, служба pve-cluster),
+      без неё узел не проверить и не развернуть. Проверьте: systemctl status pve-cluster; journalctl -u pve-cluster -b.
+      После запуска службы повторите развёртывание.
+    quiet: true
+
+- name: Base | a corosync configuration on the node (a member of a cluster)
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    get_checksum: false
+  loop:
+    - /etc/pve/corosync.conf
+    - /etc/corosync/corosync.conf
+  register: evi_base_corosync
+
+- name: Base | empty or missing keys and certificates of the node made again (under the lock of the first boot)
+  when: evi_base_corosync.results | selectattr('stat.exists') | list | length == 0
+  ansible.builtin.script:
+    cmd: heal-node-keys.sh
+    executable: /bin/bash
+  register: evi_base_heal
+  changed_when: evi_base_heal.stdout is search('HEALED')
+  failed_when: false                             # the next task says why, in words
+
+- name: Base | why the keys of the node were not made again
+  when:
+    - evi_base_heal is not skipped
+    - evi_base_heal.rc | default(0) != 0
+  ansible.builtin.fail:
+    msg: >-
+      Узел {{ inventory_hostname }}: ключи и сертификаты узла не созданы заново — {{ evi_base_heal.stdout | trim }}.
+      BUSY: EVI или другая проверка ещё создаёт ключи — повторите развёртывание через несколько минут. FAILED:
+      journalctl -u pve-cluster -b; pvecm updatecerts --force.

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+- name: Ceph | MDS present?
+  ansible.builtin.stat:
+    path: "/var/lib/ceph/mds/ceph-{{ inventory_hostname }}"
+  register: ceph_mds_dir
+
+- name: Ceph | create MDS
+  ansible.builtin.command: pveceph mds create
+  when: not ceph_mds_dir.stat.exists
+  changed_when: true

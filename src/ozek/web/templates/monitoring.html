@@ -1,0 +1,35 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Мониторинг"), _("Текущее состояние ресурсов площадки и история: узлы, хранилища, Ceph, ВМ, результаты регулярных проверок компонентов."),
+  _("Служба ozek-monitor раз в минуту опрашивает API EVI и Ceph и сохраняет значения в базе на контроллере: подробно за 7 дней, почасовые средние — за 90 дней (настраивается).\nРегулярные проверки компонентов — те же сценарии, что и в ПСИ, только чтение; интервал задаётся в «Настройках».\nПревышение порогов формирует оповещения (раздел «Оповещения»).")) }}
+{% include "parts/montabs.html" %}
+{% if not snap %}<div class="msg warn">{{ _("Нет данных мониторинга. Проверьте службу <code>ozek-monitor</code> (<code>systemctl status ozek-monitor</code>).") }}</div>{% else %}
+{% set src = snap.sources or {} %}{% set via = (src.via or {}).get("resources") %}{% set late = (src.late or {}).get("resources") %}
+<p class="small muted">{{ _("Снимок: {ts}", ts=snap.ts|ts("%d.%m.%Y %H:%M:%S")) }}{% if snap.age_s is not none %} {{ _("({age_s} назад)", age_s=snap.age_s|dur) }}{% endif %}.
+{%- if via %} {{ _("Сбор: {via}", via="API EVI" if via == "api" else _("командная строка EVI")) }}{% if via != "api" and src.api %} — API EVI: {{ src.api }}{% endif %}{% if late %}{{ _("; ответ пришёл после прошлого цикла, {late} назад", late=late|dur) }}{% endif %}.{% endif %}</p>
+<div class="tiles">
+  {% if nodes_known %}<a class="tile {{ ('ok' if snap.cluster.nodes_online == snap.cluster.nodes_total else 'crit')|data }}" href="/monitoring/nodes"><div class="v">{{ snap.cluster.nodes_online }} / {{ snap.cluster.nodes_total }}</div><div class="k">{{ _("узлов в сети") }}</div></a>
+  {% else %}<a class="tile nodata" href="/monitoring/nodes"><div class="v">—</div><div class="k">{{ _("узлов в сети: нет данных") }}</div></a>{% endif %}
+  <a class="tile {{ ('muted' if snap.cluster.quorate is none else ('ok' if snap.cluster.quorate else 'crit'))|data }}" href="/monitoring/nodes"><div class="v">{{ "—" if snap.cluster.quorate is none else (_("есть") if snap.cluster.quorate else _("НЕТ")) }}</div><div class="k">{{ _("кворум") }}{% if snap.cluster.name %} {{ _("кластера {name}", name=snap.cluster.name) }}{% endif %}</div></a>
+  <a class="tile {{ ({'HEALTH_OK': 'ok', 'HEALTH_WARN': 'warn', 'HEALTH_ERR': 'crit'}.get((snap.ceph or {}).get('health'), 'muted' if ceph_known else 'nodata'))|data }}" href="/monitoring/ceph"><div class="v">{{ snap.ceph.health if snap.ceph else "—" }}</div><div class="k">Ceph{% if not ceph_known %}{{ _(": нет данных") }}{% endif %}</div></a>
+  {% if res_known %}<a class="tile ok" href="/monitoring/storage"><div class="v">{{ snap.storages|length }}</div><div class="k">{{ _("хранилищ") }}</div></a>
+  <a class="tile ok" href="/monitoring/guests"><div class="v">{{ snap.guests|selectattr("status", "equalto", "running")|list|length }} / {{ snap.guests|rejectattr("template")|list|length }}</div><div class="k">{{ _("ВМ работает") }}</div></a>
+  {% else %}<a class="tile nodata" href="/monitoring/storage"><div class="v">—</div><div class="k">{{ _("хранилищ: нет данных") }}</div></a>
+  <a class="tile nodata" href="/monitoring/guests"><div class="v">—</div><div class="k">{{ _("ВМ работает: нет данных") }}</div></a>{% endif %}
+</div>
+{% for e in snap.errors %}<div class="msg warn">{{ _("Сбор данных: {e}", e=e) }}</div>{% endfor %}
+{% endif %}
+{% if can_root("view") %}<div class="card">
+  <h2>{{ _("Регулярные проверки компонентов") }}</h2>
+  {% if checks %}
+  <table><tr><th>{{ _("Компонент") }}</th><th>{{ _("Последний запуск") }}</th><th>{{ _("Результат") }}</th><th>{{ _("Не пройдены") }}</th></tr>
+  {% for name, run in checks.items() %}<tr><td><a href="/components/{{ name|data }}#checks">{{ components[name].title if name in components else name }}</a></td><td class="nowrap">{{ run.ts|ts }}</td>
+    <td>{{ m.badge("passed" if not run.failed else "failed", (_("{passed} из {total} пройдено", passed=run.passed, total=run.total))) }}</td>
+    <td class="small">{% for c in run.checks if c.status == "failed" %}<span class="pill">{{ c.id }}</span>{% endfor %}</td></tr>{% endfor %}
+  </table>
+  {% else %}{{ m.empty(_("Регулярные проверки ещё не выполнялись.")) }}{% endif %}
+  <p class="small"><a href="/monitoring/checks">{{ _("История проверок →") }}</a></p>
+</div>{% endif %}
+{% endblock %}

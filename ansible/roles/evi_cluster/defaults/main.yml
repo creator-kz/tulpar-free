@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+evi_cluster_join_timeout: 300
+
+# QDevice (topology.qdevice): Proxmox VE supports it for clusters with an even number of nodes (the
+# resolver attaches the witness to those only). true sets it up on odd clusters too
+# (`pvecm qdevice setup --force`, algorithm LMS: the qnetd host becomes a single point of failure).
+evi_cluster_qdevice_force: false
+
+# Service account of the Ozek console on every cluster (docs/STAGE1.md §4–5)
+evi_cluster_token_user: ozek@pve
+evi_cluster_token_name: svc
+evi_cluster_token_role: OzekService
+evi_cluster_token_privs:
+  - Sys.Audit
+  # HA resources and rules (/cluster/ha/*) need Sys.Console on / in PVE 9 (verified: 403 without it)
+  - Sys.Console
+  - Sys.Modify
+  - VM.Audit
+  - VM.Migrate
+  - VM.PowerMgmt
+  - Datastore.Audit
+  - SDN.Audit
+  - Pool.Audit
+  # release 1.5: the console replaces the PVE GUI (docs/STAGE5.md §5) — every action is checked by the console's
+  # RBAC first and journaled in the user's name; names verified against PVE 9.2 (PVE/AccessControl.pm)
+  - Sys.PowerMgmt
+  - Sys.Syslog
+  - VM.Allocate
+  - VM.Clone
+  - VM.Config.CDROM
+  - VM.Config.CPU
+  - VM.Config.Cloudinit
+  - VM.Config.Disk
+  - VM.Config.HWType
+  - VM.Config.Memory
+  - VM.Config.Network
+  - VM.Config.Options
+  - VM.Console
+  - VM.Snapshot
+  - VM.Snapshot.Rollback
+  - VM.Backup
+  - VM.GuestAgent.Audit
+  - Datastore.Allocate
+  - Datastore.AllocateSpace
+  - Datastore.AllocateTemplate
+  - SDN.Use
+  # release 1.11: «Сеть» of the console (docs/STAGE11.md §7) — zones, VNets, subnets and their apply/rollback;
+  # firewall and the network of nodes are Sys.Modify (above), the firewall of a VM is VM.Config.Network
+  - SDN.Allocate
+  # release 1.14: resource pools (docs/STAGE14.md §2) — create, change and delete pools of EVI, move guests between
+  # them (the guest's side is VM.Allocate, above)
+  - Pool.Allocate
+# controller: <dir>/<cluster>/ca.pem = /etc/pve/pve-root-ca.pem of that cluster (Ozek verifies the API with it)
+evi_cluster_ca_dir: /etc/tulpar/clusters

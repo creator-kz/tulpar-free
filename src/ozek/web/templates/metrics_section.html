@@ -1,0 +1,10 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Метрики: {heading}", heading=heading|lower), lead) }}
+{% include "parts/metrics_tabs.html" %}
+{{ m.ranges(rng, base) }}
+{% if ceph %}<div class="card"><h2>Ceph</h2><div class="tiles">{% for c in ceph %}<div class="tile {{ (c.state or 'muted')|data }}"><div class="v">{{ c.text }}</div><div class="k">{{ c.title }}</div></div>{% endfor %}</div></div>{% endif %}
+{% include "parts/metrics_groups.html" %}
+{% endblock %}

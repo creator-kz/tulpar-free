@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+- name: Metrics | tick timer enabled (configuration from the document, tulpar.prom)
+  ansible.builtin.systemd:
+    name: tulpar-metrics-tick.timer
+    enabled: true
+    state: started
+
+- name: Metrics | configure the agent now (instead of waiting for the timer)
+  ansible.builtin.command:
+    argv: [tulpar, metrics, tick, --json]
+  register: metrics_r_tick
+  changed_when: (metrics_r_tick.stdout | from_json).changed | default([]) | length > 0
+  # pmxcfs may need a moment to show the document written on the head
+  until: (metrics_r_tick.stdout | from_json).state | default('') == 'configured'
+  retries: 10
+  delay: 3
+
+- name: Metrics | agent running
+  ansible.builtin.command:
+    argv: [systemctl, is-active, tulpar-metrics-agent.service]
+  register: metrics_r_agent
+  changed_when: false
+  until: metrics_r_agent.stdout == 'active'
+  retries: 10
+  delay: 3

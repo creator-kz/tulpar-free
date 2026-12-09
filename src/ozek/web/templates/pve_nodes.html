@@ -1,0 +1,15 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Узлы"), _("Узлы EVI всех кластеров: нагрузка, службы, сеть, перезагрузка и выключение. Режим обслуживания HA — на странице «Площадки и кластеры»."), help) }}
+{% for c, e in errors.items() %}<div class="msg err">{{ _("Кластер «{c}»: {e}", c=c, e=e) }}</div>{% endfor %}
+<div class="card">
+{% if rows %}<div class="tablewrap"><table>
+  <thead><tr><th>{{ _("Узел") }}</th><th>{{ _("Кластер") }}</th><th>{{ _("Площадка") }}</th><th>{{ _("Состояние") }}</th><th>{{ _("ЦП") }}</th><th>{{ _("Память") }}</th><th>{{ _("Время работы") }}</th></tr></thead>
+  <tbody>{% for n in rows %}<tr><td><a href="/nodes/{{ n.cluster|data }}/{{ n.node|data }}">{{ n.node }}</a></td><td>{{ n.cluster }}</td><td>{{ n.site or "—" }}</td><td>{{ m.badge("succeeded" if n.status == "online" else "failed", _("в сети") if n.status == "online" else (n.status or _("нет данных"))) }}</td>
+    <td>{{ m.meter(n.cpu_pct) if n.status == "online" else "—" }}{% if n.maxcpu %} {{ _('<span class="small muted">{maxcpu} потоков</span>', maxcpu=n.maxcpu) }}{% endif %}</td><td>{{ m.meter(n.mem_pct, label=_("{mem} из {maxmem}", mem=(n.mem|bytes), maxmem=(n.maxmem|bytes))) if n.status == "online" else "—" }}</td><td>{{ n.uptime|dur if n.uptime else "—" }}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% else %}{{ m.empty(_("Узлов не найдено.")) }}{% endif %}
+</div>
+{% endblock %}

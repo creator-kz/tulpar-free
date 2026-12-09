@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+evi_base_manage_network: "{{ tulpar.network.manage | default(true) }}"
+evi_base_rollback_seconds: 300
+# vm.swappiness is the tuning rule TUN-SWAP (component «Оптимизация узлов», docs/ru/TUNING.md), which owns
+# /etc/sysctl.d/90-tulpar.conf; the base settings live in 80-tulpar-base.conf so the two never overwrite each other.
+evi_base_sysctl:
+  net.ipv4.ip_forward: 1
+  net.ipv6.conf.all.forwarding: 1
+  fs.inotify.max_user_instances: 1024
+  fs.inotify.max_user_watches: 1048576
+  net.core.netdev_max_backlog: 16384
+  # hardening of the hypervisor kernel (review 1.7.0): no kernel addresses or log for unprivileged users, no
+  # unprivileged eBPF, no ICMP redirects or source routing (a node routes SDN traffic by its own tables),
+  # protected FIFOs/regular files in sticky directories, no core dumps of setuid programs
+  kernel.kptr_restrict: 1
+  kernel.dmesg_restrict: 1
+  kernel.unprivileged_bpf_disabled: 1
+  net.core.bpf_jit_harden: 1
+  net.ipv4.conf.all.accept_redirects: 0
+  net.ipv4.conf.default.accept_redirects: 0
+  net.ipv4.conf.all.secure_redirects: 0
+  net.ipv4.conf.default.secure_redirects: 0
+  net.ipv6.conf.all.accept_redirects: 0
+  net.ipv6.conf.default.accept_redirects: 0
+  net.ipv4.conf.all.send_redirects: 0
+  net.ipv4.conf.default.send_redirects: 0
+  net.ipv4.conf.all.accept_source_route: 0
+  net.ipv4.conf.default.accept_source_route: 0
+  net.ipv6.conf.all.accept_source_route: 0
+  net.ipv6.conf.default.accept_source_route: 0
+  net.ipv4.tcp_syncookies: 1
+  net.ipv4.icmp_echo_ignore_broadcasts: 1
+  fs.protected_fifos: 1
+  fs.protected_regular: 1
+  fs.suid_dumpable: 0
+evi_base_controller_pubkey: /etc/tulpar/ssh/id_ed25519.pub

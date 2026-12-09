@@ -1,0 +1,11 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Руководство администратора"), _("Каждая страница консоли: что на ней видно, что делает каждое действие, какие нужны права и что проверить после. Кнопка «?» в шапке любой страницы открывает её раздел.")) }}
+{% include "guide_form.html" %}
+<p class="small muted">{{ _("Версия консоли {version}", version=version) }}</p>
+<div class="card guide-toc"><h2>{{ _("Содержание") }}</h2>
+<ol>{% for c in chapters %}<li><a href="/help/guide/{{ c.slug|data }}">{{ c.title|data }}</a>{% set top = c.sections|selectattr("level", "equalto", 2)|list %}{% if top %}<ul>{% for s in top %}<li><a href="/help/guide/{{ c.slug|data }}#{{ s.anchor|data }}">{{ s.title|data }}</a></li>{% endfor %}</ul>{% endif %}</li>{% endfor %}</ol>
+</div>
+{% endblock %}

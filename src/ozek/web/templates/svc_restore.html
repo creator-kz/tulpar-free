@@ -1,0 +1,34 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Восстановление конфигурации"), _("План восстановления. Ничего ещё не записано: проверьте план и подтвердите его ниже.")) }}
+<div class="card">
+  <div class="tablewrap"><table>
+    <tr><th>{{ _("Площадка") }}</th><td>{{ plan.manifest.site|data }}</td></tr>
+    <tr><th>{{ _("Создана") }}</th><td>{{ plan.manifest.created|data }}</td></tr>
+    <tr><th>{{ _("Выпуск") }}</th><td>{{ plan.manifest.version|data }}</td></tr>
+    <tr><th>{{ _("Состав") }}</th><td>{% if plan.manifest.with_secrets %}<span class="badge ok">{{ _("с секретами") }}</span>{% else %}<span class="badge muted">{{ _("без секретов: текущие секреты сохраняются") }}</span>{% endif %}</td></tr>
+    <tr><th>{{ _("Будет записано") }}</th><td>{{ _("добавлено: {add}, заменено: {change}, без изменений: {same}, не восстанавливается: {skip}", add=counts.add, change=counts.change, same=counts.same, skip=counts.skip) }}</td></tr>
+  </table></div>
+</div>
+<div class="card">
+  <h2>{{ _("Файлы") }}</h2>
+  <div class="tablewrap"><table>
+    <tr><th>{{ _("Файл копии") }}</th><th>{{ _("Действие") }}</th><th>{{ _("Пояснение") }}</th></tr>
+    {% for e in plan.entries %}{% if e.action != "same" %}<tr><td class="mono small">{{ e.arc }}</td>
+      <td><span class="badge {{ ({'add': 'ok', 'change': 'warn'}.get(e.action, 'muted'))|data }}">{{ {"add": _("добавить"), "change": _("заменить"), "skip": _("не восстанавливается")}.get(e.action, e.action) }}</span></td>
+      <td class="small">{{ e.why }}{% if e.lost %}<br><span class="muted">{{ _("задайте заново: {keys}", keys=e.lost|join(", ")) }}</span>{% endif %}</td></tr>{% endif %}{% endfor %}
+  </table></div>
+</div>
+{% if counts.add or counts.change %}
+<div class="card">
+  <h2>{{ _("Подтверждение", _ctx="confirm") }}</h2>
+  <p>{{ _("После записи консоль управления будет перезапущена. План действует {n} минут.", n=ttl_min) }}</p>
+  <form method="post" action="/backup/restore/apply" class="form" autocomplete="off">{{ m.csrf_field(csrf) }}<input type="hidden" name="key" value="{{ key|data }}">
+    <label>{{ _("Введите имя этой площадки: {site}", site=here) }} <input name="confirm" required autocomplete="off"></label>
+    <button class="danger solid">{{ _("Восстановить конфигурацию") }}</button> <a class="button" href="/backup">{{ _("Отмена") }}</a>
+  </form>
+</div>
+{% else %}{{ m.empty(_("Восстанавливать нечего: конфигурация контроллера совпадает с копией.")) }}{% endif %}
+{% endblock %}

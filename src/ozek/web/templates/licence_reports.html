@@ -1,0 +1,15 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{# «Лицензирование» → «Отчёты» (docs/STAGE21.md §5): CSV of the keys and of the assets — never a key's text #}
+{% block content %}
+{% include "parts/licence_head.html" %}
+
+<div class="card"><h2>{{ _("Отчёты") }}</h2>
+<div class="tablewrap"><table><tr><th>{{ _("Отчёт") }}</th><th>{{ _("Что в нём") }}</th><th></th></tr>
+<tr><td>{{ _("Ключи") }}</td><td>{{ _("номер, вид, заказчик, сокеты, сроки, состояние и отзыв каждого ключа; текста ключа в отчёте нет") }}</td><td><a class="button" href="/licence/reports/licences.csv" download>{{ _("Скачать CSV") }}</a></td></tr>
+<tr><td>{{ _("Активы") }}</td><td>{{ _("кластер, узел и число сокетов каждого узла, который считают лицензии") }}</td><td><a class="button" href="/licence/reports/assets.csv" download>{{ _("Скачать CSV") }}</a></td></tr>
+</table></div>
+<p class="small muted">{{ _("Разделитель — точка с запятой, кодировка UTF-8: файл открывается в табличном редакторе как есть.") }}</p>
+</div>
+{% endblock %}

@@ -1,0 +1,21 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Компоненты"), _("Каждый компонент включается и отключается по требованию. Нажмите на компонент, чтобы увидеть его параметры, зависимости, проверки, ВМ и историю."),
+   _("Отключение по умолчанию сохраняет данные: ВМ останавливаются и снимаются с автозапуска, при повторном включении всё возвращается. «Удалить полностью» уничтожает ВМ, их диски и объекты конфигурации — только с подтверждением.\nКонсоль не даёт отключить компонент, от которого зависят включённые компоненты, и показывает причину.\nВсе действия записываются в журнал аудита; одновременно выполняется только одна операция.")) }}
+{% if vm_storage %}<div class="card row">{{ _("<b>Хранилище дисков ВМ:</b> {text}", text=vm_storage.text) }}{% if vm_storage.storage_id %} <span class="mono small">{{ vm_storage.storage_id }}</span>{% endif %}<span class="spacer"></span><span class="small muted">{{ _("одно на площадку: Ceph или HostStore, не оба сразу —") }} {% if vm_storage.sds == "hoststore" %}{{ _("том живёт на своём узле, без живой миграции, HA, снимков и клонов") }}{% elif vm_storage.sds == "ceph" %}{{ _("живая миграция и HA между узлами") }}{% else %}{{ _("диски ВМ на локальных хранилищах узлов") }}{% endif %}</span></div>{% endif %}
+{% if busy %}<div class="msg info">{{ _("Выполняется:") }} <a href="/jobs/{{ busy.id|data }}">{{ busy.title }}</a>{{ _(". Новые операции станут доступны после её завершения.") }}</div>{% endif %}
+<div class="grid wide">
+{% for c in comps %}
+<a class="tile {{ c.health|data }}" href="/components/{{ c.name|data }}">
+  <div class="row">{{ m.health(c.health) }} <b>{{ c.title }}</b><span class="spacer"></span>{{ m.badge(c.state) }}</div>
+  <p class="small muted">{{ c.desc }}</p>
+  {% if c.depends_on %}<div class="small">{{ _("Зависит от: {depends_on}", depends_on=c.depends_on|map(attribute="title")|join(", ")) }}</div>{% endif %}
+  {% if c.required_by %}<div class="small">{{ _("Нужен для: {required_by}", required_by=c.required_by|map(attribute="title")|join(", ")) }}</div>{% endif %}
+  <div class="small muted">{% if c.checks_ts %}{{ _("Проверки: {checks_failed} из {checks_total} пройдено, {checks_ts}", checks_failed=c.checks_total - c.checks_failed, checks_total=c.checks_total, checks_ts=c.checks_ts|ago) }}{% else %}{{ _("Проверки ещё не выполнялись") }}{% endif %}</div>
+  {% if c.error %}<div class="small" >{{ _('<span class="badge crit">ошибка</span> {error}', error=c.error) }}</div>{% endif %}
+</a>
+{% endfor %}
+</div>
+{% endblock %}

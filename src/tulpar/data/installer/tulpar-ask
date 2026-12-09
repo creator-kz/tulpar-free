@@ -1,0 +1,1042 @@
+#!/usr/bin/perl
+# Tulpar VE: the installation in three questions — the disk, the management network, the password of root
+# (docs/STAGE15.md §2).
+#
+# Runs in the installer environment of EVI (unconfigured.sh, kernel argument tulpar-ask) right after
+# `proxmox-low-level-installer dump-env`: reads what the installer found — disks, network interfaces, the DHCP lease —
+# from run-env-info.json, asks the operator, checks every answer and writes the answer file of the automatic installer
+# (/run/automatic-installer-answers, the file proxmox-auto-installer reads).
+#
+# Exit codes: 0 — the answer is written; 3 — the operator chose the text installer of EVI; 1 — the installation cannot
+# go on (no disk, no network interface, the input closed).
+#
+# `tulpar-ask --agent` (kernel argument tulpar-agent=http://<controller>:8090/pxe/agent, docs/STAGE15.md §4) is the
+# agent of the autopilot of provisioning: it posts what the installer found (and the DMI of the server) to the
+# controller and does what the controller answers: 0 — install (the automatic installer fetches its answer over HTTPS as
+# it always does), 5 — reboot, 4 — power off; until then it shows the reason it waits on the server's screen and asks
+# again. Plain HTTP (the module of HTTPS is not in this environment): the network of provisioning is the site's own;
+# the answer itself — the part that matters — stays HTTPS with the pinned certificate.
+#
+# Line input only, no raw keys: the same on a monitor, a serial console and the console of a BMC. The environment has
+# Perl and its core modules, no Python.
+use strict;
+use warnings;
+use utf8;
+
+use JSON::PP ();
+use POSIX ();
+
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDIN, ':encoding(UTF-8)');
+$| = 1;
+
+# --- where things are (tests point these elsewhere) ------------------------------------------------------------------
+
+my $RUN_ENV = $ENV{TULPAR_ASK_RUN_ENV} // '/run/proxmox-installer/run-env-info.json';
+my $OUT = $ENV{TULPAR_ASK_OUT} // '/run/automatic-installer-answers';
+my $DEFAULTS = $ENV{TULPAR_ASK_DEFAULTS} // '/usr/share/tulpar-ask/defaults.json';
+my $SYS = $ENV{TULPAR_ASK_SYS} // '';            # prefix of /sys
+my $MIN_GIB = 16;                                 # a disk smaller than this cannot hold the system
+my $GOOD_GIB = 64;                                # a system disk of this size or more is recommended
+# the installer of EVI needs 2 GiB installed; the system sees less of it (the kernel and the firmware keep about
+# 100 MiB: a machine with 2 GiB shows 1.9 GiB) — 1.17.0, backlog: such a machine was refused with «нужно 2 ГиБ»
+my $MIN_MEM_MIB = 1900;
+my $LOW_MEM_MIB = 8192;                           # below this a node of Tulpar runs short of memory
+
+# --- messages --------------------------------------------------------------------------------------------------------
+
+my %MSG = (
+    ru => {
+        title => 'Установка %s %s',
+        step => 'шаг %d из 3',
+        hw => 'Сервер: %s; процессор %s, память %s, загрузка %s',
+        no_hvm => 'ВНИМАНИЕ: аппаратная виртуализация (VT-x / AMD-V) недоступна — включите её в BIOS, иначе '
+            . 'виртуальные машины не запустятся.',
+        low_mem => 'ВНИМАНИЕ: памяти %s — для узла Tulpar нужно не меньше 8 ГиБ.',
+        too_little_mem => 'Системе видно памяти %s — установщику EVI нужно не меньше 2 ГиБ установленной памяти. Установка невозможна.',
+        no_disk => 'Не найдено ни одного диска от %d ГиБ. Проверьте контроллер дисков (режим HBA или том RAID) и '
+            . 'что диски видны в BIOS.',
+        no_nic => 'Не найдено ни одного сетевого интерфейса. Проверьте сетевые карты и драйверы.',
+        welcome => 'Три вопроса: диск для системы, сеть управления, пароль root. Остальное настраивается в консоли '
+            . 'Tulpar после установки.',
+        start => 'Enter — начать, «р» — расширенная установка (текстовый установщик EVI): ',
+        fatal => 'Нажмите Enter, чтобы перезагрузить сервер: ',
+        disk_head => 'Диск для системы',
+        disk_cols => ['№', 'Диск', 'Размер', 'Тип', 'Модель', 'Примечание'],
+        recommended => 'рекомендуется',
+        has_parts => 'есть разделы',
+        too_small => 'мал для установки',
+        removable => 'съёмный',
+        disk_prompt => 'Номер диска (два номера через пробел — зеркало ZFS) [%s]: ',
+        disk_bad => 'Укажите номер диска из списка (или два номера для зеркала).',
+        disk_small => 'Диск %s меньше %d ГиБ — на него систему не установить.',
+        disk_twice => 'Для зеркала нужны два разных диска.',
+        disk_many => 'Не больше двух дисков: один — обычная установка, два — зеркало ZFS.',
+        disk_usb => 'Диск %s — съёмный или USB. Установить систему на него? (да/нет) [нет]: ',
+        mirror_sizes => 'Размеры дисков различаются: зеркало будет размером меньшего диска.',
+        net_head => 'Сеть управления',
+        net_cols => ['№', 'Интерфейс', 'MAC', 'Связь', 'Драйвер', 'Адрес (DHCP)'],
+        link_up => 'есть',
+        link_down => 'нет',
+        nic_prompt => 'Номер интерфейса [%s]: ',
+        nic_bad => 'Укажите номер интерфейса из списка.',
+        nic_down => 'У интерфейса %s нет связи (кабель, порт коммутатора). Всё равно выбрать его? (да/нет) [нет]: ',
+        addr_prompt => 'Адрес и маска, например 10.10.0.11/24%s: ',
+        addr_bad => 'Адрес — четыре числа через точку и длина маски через «/», например 10.10.0.11/24.',
+        addr_net => 'Это адрес сети или широковещательный адрес подсети — выберите адрес узла.',
+        addr_special => 'Этот адрес нельзя дать узлу (нулевой, петлевой, групповой или локальный канала).',
+        gw_prompt => 'Шлюз%s: ',
+        gw_bad => 'Шлюз — адрес IPv4 в той же подсети, что адрес узла, и не равный ему.',
+        dns_prompt => 'DNS-сервер%s: ',
+        dns_bad => 'DNS-сервер — адрес IPv4, например 10.10.0.2.',
+        fqdn_prompt => 'Полное имя узла, например evi01.dc1.local%s: ',
+        fqdn_bad => 'Имя узла — латинские буквы, цифры и дефис, с доменом через точку (evi01.dc1.local); первая '
+            . 'часть до 63 символов, не начинается и не кончается дефисом.',
+        pw_head => 'Пароль root',
+        pw_note => 'Пароль нужен для входа в консоль и на экран узла. Он не сохраняется в открытом виде.',
+        pw_prompt => 'Пароль (не меньше 8 символов): ',
+        pw_again => 'Ещё раз: ',
+        pw_short => 'Пароль короче 8 символов.',
+        pw_simple => 'Пароль слишком простой — выберите другой.',
+        pw_differ => 'Пароли не совпадают — введите ещё раз.',
+        sum_head => 'Проверьте ответы',
+        sum_disk => 'Диск',
+        sum_net => 'Сеть',
+        sum_name => 'Имя узла',
+        sum_pw => 'Пароль root',
+        sum_pw_set => 'задан',
+        sum_more => 'Ещё',
+        sum_more_val => 'часовой пояс %s, раскладка %s',
+        fs_ext4 => 'ext4 и LVM-thin',
+        fs_zfs => 'зеркало ZFS',
+        gw_word => 'шлюз',
+        warn_wipe => 'ВНИМАНИЕ: все данные на %s будут удалены.',
+        confirm => 'Введите «да», чтобы установить; 1, 2 или 3 — изменить ответ: ',
+        confirm_bad => 'Введите «да» или номер шага (1, 2, 3).',
+        written => 'Ответы приняты. Начинается установка — сервер перезагрузится сам.',
+        yes => qr/^(да|д|yes|y)$/i,
+        advanced => qr/^(р|p|r|расширенная|advanced)$/i,
+        gib => '%s ГиБ',
+        default => ' [%s]',
+        eof => 'Ввод закрыт — установка прервана.',
+    },
+    kk => {
+        title => '%s %s орнату',
+        step => '3 қадамның %d-қадамы',
+        hw => 'Сервер: %s; процессор %s, жад %s, жүктеу %s',
+        no_hvm => 'НАЗАР АУДАРЫҢЫЗ: аппараттық виртуализация (VT-x / AMD-V) қолжетімсіз — оны BIOS-та қосыңыз, '
+            . 'әйтпесе виртуалды машиналар іске қосылмайды.',
+        low_mem => 'НАЗАР АУДАРЫҢЫЗ: жад %s — Tulpar түйініне кемінде 8 ГиБ қажет.',
+        too_little_mem => 'Жүйеге %s жад көрінеді — EVI орнатушысына кемінде 2 ГиБ орнатылған жад қажет. Орнату мүмкін емес.',
+        no_disk => '%d ГиБ-тан кем емес бірде-бір диск табылмады. Диск контроллерін (HBA режимі немесе RAID томы) '
+            . 'және дискілердің BIOS-та көрінетінін тексеріңіз.',
+        no_nic => 'Бірде-бір желі интерфейсі табылмады. Желі карталары мен драйверлерді тексеріңіз.',
+        welcome => 'Үш сұрақ: жүйеге арналған диск, басқару желісі, root құпиясөзі. Қалғаны орнатудан кейін Tulpar '
+            . 'консолінде бапталады.',
+        start => 'Enter — бастау, «к» — кеңейтілген орнату (EVI мәтіндік орнатушысы): ',
+        fatal => 'Серверді қайта жүктеу үшін Enter басыңыз: ',
+        disk_head => 'Жүйеге арналған диск',
+        disk_cols => ['№', 'Диск', 'Өлшемі', 'Түрі', 'Үлгісі', 'Ескерту'],
+        recommended => 'ұсынылады',
+        has_parts => 'бөлімдері бар',
+        too_small => 'орнатуға кіші',
+        removable => 'алынбалы',
+        disk_prompt => 'Диск нөмірі (бос орын арқылы екі нөмір — ZFS айнасы) [%s]: ',
+        disk_bad => 'Тізімнен диск нөмірін көрсетіңіз (немесе айна үшін екі нөмір).',
+        disk_small => '%s дискісі %d ГиБ-тан кіші — оған жүйені орнатуға болмайды.',
+        disk_twice => 'Айнаға екі түрлі диск қажет.',
+        disk_many => 'Екіден көп емес диск: біреуі — қарапайым орнату, екеуі — ZFS айнасы.',
+        disk_usb => '%s дискісі — алынбалы немесе USB. Жүйені оған орнату керек пе? (иә/жоқ) [жоқ]: ',
+        mirror_sizes => 'Дискілердің өлшемдері әртүрлі: айна кішірек дискінің өлшемінде болады.',
+        net_head => 'Басқару желісі',
+        net_cols => ['№', 'Интерфейс', 'MAC', 'Байланыс', 'Драйвер', 'Мекенжай (DHCP)'],
+        link_up => 'бар',
+        link_down => 'жоқ',
+        nic_prompt => 'Интерфейс нөмірі [%s]: ',
+        nic_bad => 'Тізімнен интерфейс нөмірін көрсетіңіз.',
+        nic_down => '%s интерфейсінде байланыс жоқ (кабель, коммутатор порты). Бәрібір таңдау керек пе? (иә/жоқ) [жоқ]: ',
+        addr_prompt => 'Мекенжай мен маска, мысалы 10.10.0.11/24%s: ',
+        addr_bad => 'Мекенжай — нүкте арқылы төрт сан және «/» арқылы маска ұзындығы, мысалы 10.10.0.11/24.',
+        addr_net => 'Бұл ішкі желінің желі мекенжайы немесе кеңтаратымдық мекенжайы — түйін мекенжайын таңдаңыз.',
+        addr_special => 'Бұл мекенжайды түйінге беруге болмайды (нөлдік, кері ілмек, топтық немесе арналық-жергілікті).',
+        gw_prompt => 'Шлюз%s: ',
+        gw_bad => 'Шлюз — түйін мекенжайымен бір ішкі желідегі және оған тең емес IPv4 мекенжайы.',
+        dns_prompt => 'DNS сервері%s: ',
+        dns_bad => 'DNS сервері — IPv4 мекенжайы, мысалы 10.10.0.2.',
+        fqdn_prompt => 'Түйіннің толық атауы, мысалы evi01.dc1.local%s: ',
+        fqdn_bad => 'Түйін атауы — латын әріптері, сандар және дефис, нүкте арқылы доменімен (evi01.dc1.local); '
+            . 'бірінші бөлігі 63 таңбаға дейін, дефиспен басталмайды және аяқталмайды.',
+        pw_head => 'root құпиясөзі',
+        pw_note => 'Құпиясөз консольге және түйін экранына кіру үшін қажет. Ол ашық түрде сақталмайды.',
+        pw_prompt => 'Құпиясөз (кемінде 8 таңба): ',
+        pw_again => 'Тағы бір рет: ',
+        pw_short => 'Құпиясөз 8 таңбадан қысқа.',
+        pw_simple => 'Құпиясөз тым қарапайым — басқасын таңдаңыз.',
+        pw_differ => 'Құпиясөздер сәйкес келмейді — қайта енгізіңіз.',
+        sum_head => 'Жауаптарды тексеріңіз',
+        sum_disk => 'Диск',
+        sum_net => 'Желі',
+        sum_name => 'Түйін атауы',
+        sum_pw => 'root құпиясөзі',
+        sum_pw_set => 'берілген',
+        sum_more => 'Тағы',
+        sum_more_val => 'уақыт белдеуі %s, пернетақта %s',
+        fs_ext4 => 'ext4 және LVM-thin',
+        fs_zfs => 'ZFS айнасы',
+        gw_word => 'шлюз',
+        warn_wipe => 'НАЗАР АУДАРЫҢЫЗ: %s ішіндегі барлық деректер жойылады.',
+        confirm => 'Орнату үшін «иә» деп енгізіңіз; 1, 2 немесе 3 — жауапты өзгерту: ',
+        confirm_bad => '«иә» немесе қадам нөмірін (1, 2, 3) енгізіңіз.',
+        written => 'Жауаптар қабылданды. Орнату басталды — сервер өзі қайта жүктеледі.',
+        yes => qr/^(иә|и|yes|y|да|д)$/i,
+        advanced => qr/^(к|k|кеңейтілген|advanced|р|r)$/i,
+        gib => '%s ГиБ',
+        default => ' [%s]',
+        eof => 'Енгізу жабылды — орнату тоқтатылды.',
+    },
+    en => {
+        title => 'Installing %s %s',
+        step => 'step %d of 3',
+        hw => 'Server: %s; processor %s, memory %s, boot %s',
+        no_hvm => 'WARNING: hardware virtualization (VT-x / AMD-V) is not available — enable it in the BIOS, or '
+            . 'virtual machines will not start.',
+        low_mem => 'WARNING: %s of memory — a Tulpar node needs at least 8 GiB.',
+        too_little_mem => 'The system sees %s of memory — the EVI installer needs at least 2 GiB installed. Cannot install.',
+        no_disk => 'No disk of %d GiB or more found. Check the disk controller (HBA mode or a RAID volume) and that '
+            . 'the disks are visible in the BIOS.',
+        no_nic => 'No network interface found. Check the network cards and drivers.',
+        welcome => 'Three questions: the system disk, the management network, the root password. Everything else '
+            . 'is set up in the Tulpar console after the installation.',
+        start => 'Enter — start, "a" — advanced installation (the EVI text installer): ',
+        fatal => 'Press Enter to reboot the server: ',
+        disk_head => 'System disk',
+        disk_cols => ['#', 'Disk', 'Size', 'Type', 'Model', 'Note'],
+        recommended => 'recommended',
+        has_parts => 'has partitions',
+        too_small => 'too small',
+        removable => 'removable',
+        disk_prompt => 'Disk number (two numbers separated by a space — a ZFS mirror) [%s]: ',
+        disk_bad => 'Enter a disk number from the list (or two numbers for a mirror).',
+        disk_small => 'Disk %s is smaller than %d GiB — the system does not fit.',
+        disk_twice => 'A mirror needs two different disks.',
+        disk_many => 'Two disks at most: one — a plain installation, two — a ZFS mirror.',
+        disk_usb => 'Disk %s is removable or USB. Install the system on it? (yes/no) [no]: ',
+        mirror_sizes => 'The disks differ in size: the mirror will have the size of the smaller one.',
+        net_head => 'Management network',
+        net_cols => ['#', 'Interface', 'MAC', 'Link', 'Driver', 'Address (DHCP)'],
+        link_up => 'up',
+        link_down => 'down',
+        nic_prompt => 'Interface number [%s]: ',
+        nic_bad => 'Enter an interface number from the list.',
+        nic_down => 'Interface %s has no link (cable, switch port). Choose it anyway? (yes/no) [no]: ',
+        addr_prompt => 'Address and prefix, e.g. 10.10.0.11/24%s: ',
+        addr_bad => 'An address is four numbers separated by dots and the prefix after "/", e.g. 10.10.0.11/24.',
+        addr_net => 'This is the network or the broadcast address of the subnet — choose a host address.',
+        addr_special => 'This address cannot be given to a node (zero, loopback, multicast or link-local).',
+        gw_prompt => 'Gateway%s: ',
+        gw_bad => 'The gateway is an IPv4 address in the subnet of the node, other than the node\'s address.',
+        dns_prompt => 'DNS server%s: ',
+        dns_bad => 'The DNS server is an IPv4 address, e.g. 10.10.0.2.',
+        fqdn_prompt => 'Fully qualified name of the node, e.g. evi01.dc1.local%s: ',
+        fqdn_bad => 'The name: latin letters, digits and hyphens with a domain after a dot (evi01.dc1.local); the '
+            . 'first part up to 63 characters, not starting or ending with a hyphen.',
+        pw_head => 'Root password',
+        pw_note => 'The password opens the console and the node screen. It is never stored in clear.',
+        pw_prompt => 'Password (at least 8 characters): ',
+        pw_again => 'Again: ',
+        pw_short => 'The password is shorter than 8 characters.',
+        pw_simple => 'The password is too simple — choose another one.',
+        pw_differ => 'The passwords differ — enter them again.',
+        sum_head => 'Check the answers',
+        sum_disk => 'Disk',
+        sum_net => 'Network',
+        sum_name => 'Node name',
+        sum_pw => 'Root password',
+        sum_pw_set => 'set',
+        sum_more => 'Also',
+        sum_more_val => 'time zone %s, keyboard %s',
+        fs_ext4 => 'ext4 and LVM-thin',
+        fs_zfs => 'ZFS mirror',
+        gw_word => 'gateway',
+        warn_wipe => 'WARNING: all data on %s will be erased.',
+        confirm => 'Type "yes" to install; 1, 2 or 3 — change an answer: ',
+        confirm_bad => 'Type "yes" or a step number (1, 2, 3).',
+        written => 'Answers accepted. The installation starts — the server reboots by itself.',
+        yes => qr/^(yes|y|да)$/i,
+        advanced => qr/^(a|advanced|р)$/i,
+        gib => '%s GiB',
+        default => ' [%s]',
+        eof => 'The input is closed — installation aborted.',
+    },
+);
+
+my $L;          # the language of this run: ru (default), kk or en (kernel argument tulpar-lang=kk|en)
+
+sub t {
+    my ($key, @args) = @_;
+    my $m = $MSG{$L}{$key} // $MSG{en}{$key} // $key;
+    return @args ? sprintf($m, @args) : $m;
+}
+
+# --- input and output ------------------------------------------------------------------------------------------------
+
+my $TTY = -t STDIN;
+
+sub say_ { print @_, "\n"; }
+
+# a paragraph wrapped at 78 columns (a serial console has 80)
+sub para {
+    my ($text, $indent) = @_;
+    $indent //= '';
+    my $line = $indent;
+    for my $w (split(/ +/, $text)) {
+        if (length($line) > length($indent) && length($line) + 1 + length($w) > 78) {
+            say_($line);
+            $line = $indent . '  ';
+        }
+        $line .= (length($line) > length($indent) && $line !~ / $/ ? ' ' : '') . $w;
+    }
+    say_($line) if length($line) > length($indent);
+}
+
+sub clear {
+    print "\e[H\e[2J" if $TTY;
+}
+
+sub header {
+    my ($ctx, $step, $head) = @_;
+    clear();
+    my $line = t('title', $ctx->{product}, $ctx->{version});
+    $line .= ' — ' . t('step', $step) if $step;
+    say_($line);
+    say_('=' x 78);
+    say_($head) if $head;
+    say_('') if $head;
+}
+
+sub read_line {
+    my $line = <STDIN>;
+    if (!defined $line) {
+        say_('');
+        say_(t('eof'));
+        exit 1;
+    }
+    $line =~ s/[\r\n]+$//;
+    $line =~ s/^\s+|\s+$//g;
+    return $line;
+}
+
+sub ask {
+    my ($prompt) = @_;
+    print $prompt;
+    return read_line();
+}
+
+sub ask_secret {
+    my ($prompt) = @_;
+    print $prompt;
+    system('stty', '-echo') if $TTY;
+    my $line = <STDIN>;
+    system('stty', 'echo') if $TTY;
+    print "\n" if $TTY;
+    if (!defined $line) {
+        say_(t('eof'));
+        exit 1;
+    }
+    $line =~ s/[\r\n]+$//;
+    return $line;
+}
+
+sub yes {
+    my ($answer) = @_;
+    return $answer =~ t('yes');
+}
+
+sub dflt {
+    my ($v) = @_;
+    return (defined $v && length $v) ? t('default', $v) : '';
+}
+
+# a table: columns cut to the given widths, joined by two spaces
+sub table {
+    my ($widths, @rows) = @_;
+    for my $r (@rows) {
+        my @cells;
+        for my $i (0 .. $#$widths) {
+            my $c = $r->[$i] // '';
+            $c = substr($c, 0, $widths->[$i]) if length($c) > $widths->[$i] && $i < $#$widths;
+            push @cells, $i == $#$widths ? $c : sprintf("%-$widths->[$i]s", $c);
+        }
+        my $line = join('  ', @cells);
+        $line =~ s/\s+$//;
+        say_('  ' . $line);
+    }
+}
+
+# --- what the installer found ----------------------------------------------------------------------------------------
+
+sub slurp {
+    my ($path) = @_;
+    open(my $fh, '<:raw', $path) or return undef;
+    local $/;
+    my $d = <$fh>;
+    close($fh);
+    return $d;
+}
+
+sub sys_read {
+    my ($path) = @_;
+    my $d = slurp("$SYS$path");
+    return undef if !defined $d;
+    $d =~ s/\s+$//;
+    return $d;
+}
+
+sub gib {
+    my ($bytes) = @_;
+    my $g = $bytes / 2**30;
+    return t('gib', $g >= 10 ? sprintf('%d', $g) : sprintf('%.1f', $g));
+}
+
+sub load_json {
+    my ($path, $must) = @_;
+    my $raw = slurp($path);
+    if (!defined $raw) {
+        die "cannot read $path\n" if $must;
+        return {};
+    }
+    my $d = eval { JSON::PP->new->utf8->decode($raw) };
+    die "cannot parse $path: $@" if !$d && $must;
+    return $d // {};
+}
+
+sub disks_of {
+    my ($env) = @_;
+    my @out;
+    for my $d (@{$env->{disks} // []}) {
+        my (undef, $dev, $sectors, $model, undef, $syspath) = @$d;
+        next if !$dev || !defined $sectors;
+        (my $name = $dev) =~ s{^/dev/}{};
+        $syspath //= "/sys/block/$name";
+        my $bytes = $sectors * 512;
+        my $rot = sys_read("$syspath/queue/rotational");
+        my $removable = (sys_read("$syspath/removable") // '0') eq '1';
+        my $link = readlink("$SYS$syspath") // '';
+        my $usb = $link =~ m{/usb\d*/} ? 1 : 0;
+        my $kind = $name =~ /^nvme/ ? 'NVMe' : $usb ? 'USB' : !defined($rot) ? '' : $rot eq '0' ? 'SSD' : 'HDD';
+        my $parts = 0;
+        if (opendir(my $dh, "$SYS$syspath")) {
+            $parts = grep { /^\Q$name\E p?\d+$/x } readdir($dh);
+            closedir($dh);
+        }
+        push @out, {
+            name => $name, dev => $dev, bytes => $bytes, model => $model // '', kind => $kind,
+            removable => ($removable || $usb) ? 1 : 0, parts => $parts,
+            fits => $bytes >= $MIN_GIB * 2**30 ? 1 : 0,
+        };
+    }
+    return \@out;
+}
+
+# the disk to propose: a fixed SSD or NVMe of 64 GiB or more, the smallest such (a boot module or a small SSD, not a
+# data disk); else the smallest fixed disk that fits; else the first that fits
+sub recommended_disk {
+    my ($disks) = @_;
+    my @fit = grep { $_->{fits} } @$disks;
+    my @fixed = grep { !$_->{removable} } @fit;
+    my @fast = grep { ($_->{kind} eq 'SSD' || $_->{kind} eq 'NVMe') && $_->{bytes} >= $GOOD_GIB * 2**30 } @fixed;
+    for my $set (\@fast, \@fixed, \@fit) {
+        next if !@$set;
+        my ($best) = sort { $a->{bytes} <=> $b->{bytes} || $a->{name} cmp $b->{name} } @$set;
+        return $best;
+    }
+    return undef;
+}
+
+sub nics_of {
+    my ($env) = @_;
+    my $ifs = $env->{network}{interfaces} // {};
+    my @out;
+    for my $name (keys %$ifs) {
+        my $i = $ifs->{$name};
+        next if !$i->{mac};
+        my ($v4) = grep { ($_->{family} // '') eq 'inet' } @{$i->{addresses} // []};
+        push @out, {
+            name => $name, mac => lc($i->{mac}), up => uc($i->{state} // '') eq 'UP' ? 1 : 0,
+            driver => $i->{driver} // '', pinned => $i->{pinned_id},
+            cidr => $v4 ? "$v4->{address}/$v4->{prefix}" : '',
+        };
+    }
+    @out = sort {
+        (defined $a->{pinned} ? 0 : 1) <=> (defined $b->{pinned} ? 0 : 1)
+            || ($a->{pinned} // 0) <=> ($b->{pinned} // 0) || $a->{name} cmp $b->{name}
+    } @out;
+    return \@out;
+}
+
+# --- addresses -------------------------------------------------------------------------------------------------------
+
+sub ip_int {
+    my ($s) = @_;
+    return undef if !defined $s || $s !~ /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+    my @o = ($1, $2, $3, $4);
+    for (@o) {
+        return undef if $_ > 255 || (length($_) > 1 && /^0/);
+    }
+    return (($o[0] * 256 + $o[1]) * 256 + $o[2]) * 256 + $o[3];
+}
+
+sub mask_of {
+    my ($prefix) = @_;
+    return $prefix == 0 ? 0 : (0xFFFFFFFF << (32 - $prefix)) & 0xFFFFFFFF;
+}
+
+# a host address: not 0/8, loopback, link-local, multicast or reserved
+sub special_ip {
+    my ($n) = @_;
+    my $a = $n >> 24;
+    my $b = ($n >> 16) & 0xFF;
+    return 1 if $a == 0 || $a == 127 || $a >= 224;
+    return 1 if $a == 169 && $b == 254;
+    return 0;
+}
+
+# parse "a.b.c.d/nn"; returns (int, prefix, error key)
+sub parse_cidr {
+    my ($s) = @_;
+    return (undef, undef, 'addr_bad') if !defined $s || $s !~ m{^([0-9.]+)/(\d{1,2})$};
+    my ($n, $p) = (ip_int($1), $2);
+    return (undef, undef, 'addr_bad') if !defined $n || $p < 1 || $p > 32;
+    return (undef, undef, 'addr_special') if special_ip($n);
+    if ($p <= 30) {
+        my $m = mask_of($p);
+        my $host = $n & ~$m & 0xFFFFFFFF;
+        return (undef, undef, 'addr_net') if $host == 0 || $host == (~$m & 0xFFFFFFFF);
+    }
+    return ($n, $p, undef);
+}
+
+sub same_net {
+    my ($x, $y, $p) = @_;
+    my $m = mask_of($p);
+    return ($x & $m) == ($y & $m);
+}
+
+my $LABEL = qr/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?/;
+
+sub fqdn_ok {
+    my ($s) = @_;
+    return 0 if !defined $s || length($s) > 253;
+    return $s =~ /^$LABEL(?:\.$LABEL)+$/ && $s =~ /\.[a-z][a-z0-9-]*$/ ? 1 : 0;
+}
+
+# --- the steps -------------------------------------------------------------------------------------------------------
+
+sub step_disk {
+    my ($ctx) = @_;
+    my $disks = $ctx->{disks};
+    my $rec = recommended_disk($disks);
+    my $current = $ctx->{answer}{disks};
+    while (1) {
+        header($ctx, 1, t('disk_head'));
+        my @rows = ($MSG{$L}{disk_cols});
+        my $i = 0;
+        my %num;
+        for my $d (@$disks) {
+            $i++;
+            $num{$d->{name}} = $i;
+            my @note;
+            push @note, t('recommended') if $rec && $d->{name} eq $rec->{name};
+            push @note, t('too_small') if !$d->{fits};
+            push @note, t('removable') if $d->{removable} && $d->{kind} ne 'USB';
+            push @note, t('has_parts') if $d->{parts};
+            push @rows, [$i, $d->{dev}, gib($d->{bytes}), $d->{kind}, $d->{model}, join(', ', @note)];
+        }
+        table([3, 14, 10, 5, 24, 20], @rows);
+        say_('');
+        my $default = $current ? join(' ', map { $num{$_} } @$current) : ($rec ? $num{$rec->{name}} : '');
+        my $in = ask(t('disk_prompt', $default));
+        $in = $default if $in eq '';
+        my @n = split(/[\s,]+/, $in);
+        if (!@n || grep { !/^\d+$/ || $_ < 1 || $_ > @$disks } @n) {
+            $ctx->{note} = t('disk_bad');
+            pause($ctx);
+            next;
+        }
+        if (@n > 2) {
+            $ctx->{note} = t('disk_many');
+            pause($ctx);
+            next;
+        }
+        if (@n == 2 && $n[0] == $n[1]) {
+            $ctx->{note} = t('disk_twice');
+            pause($ctx);
+            next;
+        }
+        my @chosen = map { $disks->[$_ - 1] } @n;
+        my ($small) = grep { !$_->{fits} } @chosen;
+        if ($small) {
+            $ctx->{note} = t('disk_small', $small->{dev}, $MIN_GIB);
+            pause($ctx);
+            next;
+        }
+        my $ok = 1;
+        for my $d (grep { $_->{removable} } @chosen) {
+            if (!yes(ask(t('disk_usb', $d->{dev})))) {
+                $ok = 0;
+                last;
+            }
+        }
+        next if !$ok;
+        if (@chosen == 2) {
+            my ($x, $y) = map { $_->{bytes} } @chosen;
+            if (abs($x - $y) > 0.1 * ($x > $y ? $x : $y)) {
+                para(t('mirror_sizes'));
+            }
+        }
+        $ctx->{answer}{disks} = [map { $_->{name} } @chosen];
+        return;
+    }
+}
+
+# shows the note of a refused answer under the screen; returns true (the caller repeats the step)
+sub pause {
+    my ($ctx) = @_;
+    say_('');
+    para('! ' . $ctx->{note}, '  ') if $ctx->{note};
+    $ctx->{note} = undef;
+    print '  Enter: ';
+    read_line();
+    return 1;
+}
+
+sub step_net {
+    my ($ctx) = @_;
+    my $nics = $ctx->{nics};
+    my $env = $ctx->{env};
+    my $gw4 = $env->{network}{routes}{gateway4} // {};
+    my $a = $ctx->{answer};
+    my %num;
+    my $i = 0;
+    $num{$_->{name}} = ++$i for @$nics;
+    my $default_nic = $a->{nic};
+    if (!$default_nic) {
+        my ($by_route) = grep { $_->{name} eq ($gw4->{dev} // '') } @$nics;
+        my ($with_addr) = grep { $_->{up} && $_->{cidr} } @$nics;
+        my ($up) = grep { $_->{up} } @$nics;
+        $default_nic = ($by_route // $with_addr // $up // $nics->[0])->{name};
+    }
+    my $nic;
+    while (1) {
+        header($ctx, 2, t('net_head'));
+        my @rows = ($MSG{$L}{net_cols});
+        for my $n (@$nics) {
+            push @rows, [$num{$n->{name}}, $n->{name}, $n->{mac}, $n->{up} ? t('link_up') : t('link_down'),
+                         $n->{driver}, $n->{cidr}];
+        }
+        table([3, 12, 17, 6, 10, 18], @rows);
+        say_('');
+        my $in = ask(t('nic_prompt', $num{$default_nic}));
+        $in = $num{$default_nic} if $in eq '';
+        if ($in !~ /^\d+$/ || $in < 1 || $in > @$nics) {
+            $ctx->{note} = t('nic_bad');
+            pause($ctx);
+            next;
+        }
+        $nic = $nics->[$in - 1];
+        if (!$nic->{up} && !yes(ask(t('nic_down', $nic->{name})))) {
+            next;
+        }
+        last;
+    }
+    my $same = ($a->{nic} // '') eq $nic->{name};
+    $a->{nic} = $nic->{name};
+    $a->{mac} = $nic->{mac};
+    say_('');
+    # the address: the previous answer, else what DHCP gave this interface
+    my $def_cidr = ($same && $a->{cidr}) ? $a->{cidr} : $nic->{cidr};
+    my ($ip, $prefix);
+    while (1) {
+        my $in = ask(t('addr_prompt', dflt($def_cidr)));
+        $in = $def_cidr // '' if $in eq '';
+        my $err;
+        ($ip, $prefix, $err) = parse_cidr($in);
+        if ($err) {
+            para('! ' . t($err), '  ');
+            next;
+        }
+        $a->{cidr} = $in;
+        last;
+    }
+    my $def_gw = $a->{gateway};
+    if (!defined $def_gw && ($gw4->{dev} // '') eq $nic->{name}) {
+        $def_gw = $gw4->{gateway};
+    }
+    $def_gw = undef if defined $def_gw && !(defined ip_int($def_gw) && same_net(ip_int($def_gw), $ip, $prefix));
+    while (1) {
+        my $in = ask(t('gw_prompt', dflt($def_gw)));
+        $in = $def_gw // '' if $in eq '';
+        my $g = ip_int($in);
+        if (!defined $g || $g == $ip || special_ip($g) || !same_net($g, $ip, $prefix)) {
+            para('! ' . t('gw_bad'), '  ');
+            next;
+        }
+        $a->{gateway} = $in;
+        last;
+    }
+    my $def_dns = $a->{dns} // ($env->{network}{dns}{dns} // [])->[0];
+    $def_dns = undef if defined $def_dns && !defined ip_int($def_dns);
+    while (1) {
+        my $in = ask(t('dns_prompt', dflt($def_dns)));
+        $in = $def_dns // '' if $in eq '';
+        my $d = ip_int($in);
+        if (!defined $d || special_ip($d)) {
+            say_('  ! ' . t('dns_bad'));
+            next;
+        }
+        $a->{dns} = $in;
+        last;
+    }
+    my $def_fqdn = $a->{fqdn};
+    if (!$def_fqdn) {
+        my $host = lc($env->{network}{hostname} // '');
+        my $domain = lc($env->{network}{dns}{domain} // '') || $ctx->{defaults}{domain};
+        if ($host =~ /\./ && fqdn_ok($host)) {
+            $def_fqdn = $host;
+        } else {
+            $host = 'tulpar-' . substr(join('', split(/:/, $nic->{mac})), -4) if !$host || $host !~ /^$LABEL$/;
+            $def_fqdn = "$host.$domain";
+            $def_fqdn = undef if !fqdn_ok($def_fqdn);
+        }
+    }
+    while (1) {
+        my $in = lc(ask(t('fqdn_prompt', dflt($def_fqdn))));
+        $in = $def_fqdn // '' if $in eq '';
+        if (!fqdn_ok($in)) {
+            para('! ' . t('fqdn_bad'), '  ');
+            next;
+        }
+        $a->{fqdn} = $in;
+        last;
+    }
+}
+
+my %SIMPLE = map { $_ => 1 } qw(password password1 12345678 123456789 1234567890 qwertyui qwerty123 11111111
+    00000000 87654321 abcdefgh tulpar123 proxmox1 changeme administrator);
+
+sub step_password {
+    my ($ctx) = @_;
+    my $note;
+    while (1) {
+        header($ctx, 3, t('pw_head'));
+        say_(t('pw_note'));
+        say_('');
+        para('! ' . $note, '  ') if $note;
+        $note = undef;
+        my $pw = ask_secret(t('pw_prompt'));
+        if (length($pw) < 8) {
+            $note = t('pw_short');
+            next;
+        }
+        if ($SIMPLE{lc $pw} || $pw =~ /^(.)\1+$/) {
+            $note = t('pw_simple');
+            next;
+        }
+        my $again = ask_secret(t('pw_again'));
+        if ($again ne $pw) {
+            $note = t('pw_differ');
+            next;
+        }
+        $ctx->{answer}{hash} = hash_password($pw);
+        return;
+    }
+}
+
+sub salt {
+    my $chars = './0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+    return $ENV{TULPAR_ASK_SALT} if defined $ENV{TULPAR_ASK_SALT};
+    open(my $fh, '<:raw', '/dev/urandom') or die "cannot read /dev/urandom: $!\n";
+    read($fh, my $bytes, 16) == 16 or die "short read from /dev/urandom\n";
+    close($fh);
+    return join('', map { substr($chars, ord($_) % 64, 1) } split(//, $bytes));
+}
+
+sub hash_password {
+    my ($pw) = @_;
+    my $bytes = $pw;
+    utf8::encode($bytes);
+    my $h = crypt($bytes, '$6$' . salt() . '$');
+    die "crypt(3) has no SHA-512\n" if !defined $h || $h !~ /^\$6\$[^\$]+\$[.\/0-9A-Za-z]{86}$/;
+    return $h;
+}
+
+# --- the answer file -------------------------------------------------------------------------------------------------
+
+sub toml_str {
+    my ($s) = @_;
+    $s =~ s/\\/\\\\/g;
+    $s =~ s/"/\\"/g;
+    $s =~ s/([\x00-\x1f\x7f])/sprintf('\\u%04X', ord($1))/ge;
+    return "\"$s\"";
+}
+
+sub answer_text {
+    my ($ctx) = @_;
+    my $a = $ctx->{answer};
+    my $d = $ctx->{defaults};
+    my @disks = @{$a->{disks}};
+    my $mac = join('', split(/:/, $a->{mac}));
+    my @l = (
+        '# Tulpar VE: the installation in three questions (tulpar-ask) — the answer file of the automatic installer',
+        '[global]',
+        'keyboard = ' . toml_str($d->{keyboard}),
+        'country = ' . toml_str($d->{country}),
+        'fqdn = ' . toml_str($a->{fqdn}),
+        'mailto = ' . toml_str("root\@$a->{fqdn}"),
+        'timezone = ' . toml_str($d->{timezone}),
+        'root-password-hashed = ' . toml_str($a->{hash}),
+        'reboot-on-error = false',
+        'reboot-mode = "reboot"',
+        '',
+        '[network]',
+        'source = "from-answer"',
+        'cidr = ' . toml_str($a->{cidr}),
+        'dns = ' . toml_str($a->{dns}),
+        'gateway = ' . toml_str($a->{gateway}),
+        'filter.ID_NET_NAME_MAC = ' . toml_str("*$mac"),
+        'interface-name-pinning.enabled = true',
+        '',
+        '[disk-setup]',
+    );
+    if (@disks == 2) {
+        push @l, 'filesystem = "zfs"', 'zfs.raid = "raid1"';
+    } else {
+        push @l, 'filesystem = "ext4"';
+    }
+    push @l, 'disk-list = [' . join(', ', map { toml_str($_) } @disks) . ']', '';
+    return join("\n", @l);
+}
+
+sub write_answer {
+    my ($ctx) = @_;
+    my $tmp = "$OUT.tmp";
+    my $old = umask(077);
+    open(my $fh, '>:encoding(UTF-8)', $tmp) or die "cannot write $tmp: $!\n";
+    print $fh answer_text($ctx);
+    close($fh) or die "cannot write $tmp: $!\n";
+    umask($old);
+    rename($tmp, $OUT) or die "cannot rename $tmp: $!\n";
+}
+
+sub summary {
+    my ($ctx) = @_;
+    my $a = $ctx->{answer};
+    my %by = map { $_->{name} => $_ } @{$ctx->{disks}};
+    while (1) {
+        header($ctx, 0, t('sum_head'));
+        my @disks = map { $by{$_} } @{$a->{disks}};
+        my $fs = @disks == 2 ? t('fs_zfs') : t('fs_ext4');
+        my @rows = (
+            [t('sum_disk'), join(' + ', map { "$_->{dev} " . gib($_->{bytes}) . ($_->{model} ? " $_->{model}" : '') }
+                                 @disks) . " — $fs"],
+            [t('sum_net'), "$a->{nic} ($a->{mac}), $a->{cidr}, " . t('gw_word') . " $a->{gateway}, DNS $a->{dns}"],
+            [t('sum_name'), $a->{fqdn}],
+            [t('sum_pw'), t('sum_pw_set')],
+            [t('sum_more'), t('sum_more_val', $ctx->{defaults}{timezone}, $ctx->{defaults}{keyboard})],
+        );
+        table([14, 60], @rows);
+        say_('');
+        para(t('warn_wipe', join(', ', map { $_->{dev} } @disks)));
+        say_('');
+        my $in = ask(t('confirm'));
+        if (yes($in)) {
+            return 0;
+        }
+        if ($in =~ /^[123]$/) {
+            return $in;
+        }
+        para('! ' . t('confirm_bad'), '  ');
+        print '  Enter: ';
+        read_line();
+    }
+}
+
+sub font {
+    # Cyrillic on the screen of a server: the text console has no such glyphs until a font with them is loaded
+    return if $L ne 'ru' || !$TTY;
+    my $tty = POSIX::ttyname(0) // '';
+    return if $tty !~ m{^/dev/tty\d+$};
+    for my $f ('/usr/share/consolefonts/CyrAsia-Terminus16.psf.gz', '/usr/share/consolefonts/Uni2-Terminus16.psf.gz') {
+        if (-e $f) {
+            system('setfont', $f);
+            return;
+        }
+    }
+}
+
+sub hw_line {
+    my ($ctx) = @_;
+    my $env = $ctx->{env};
+    my $mem = ($env->{total_memory} // 0) * 2**20;
+    my @model = grep { defined && length && !/^(to be filled|default string|system product name|not specified)/i }
+        map { sys_read("/sys/class/dmi/id/$_") } qw(sys_vendor product_name);
+    my $server = @model ? join(' ', @model) : '?';
+    return t('hw', $server, $env->{cpu_vendor_id} // '?', gib($mem), uc($env->{boot_type} // '?'));
+}
+
+# --- the agent of the autopilot -------------------------------------------------------------------------------------
+
+sub carrier {
+    my ($name) = @_;
+    my $c = sys_read("/sys/class/net/$name/carrier");
+    return defined $c ? ($c eq '1' ? 1 : 0) : undef;
+}
+
+sub agent_inventory {
+    my ($ctx) = @_;
+    my $env = $ctx->{env};
+    my %dmi = map { $_ => sys_read("/sys/class/dmi/id/$_") } qw(product_serial product_uuid sys_vendor product_name);
+    my $cpuinfo = slurp("$SYS/proc/cpuinfo") // '';
+    my $cpus = () = $cpuinfo =~ /^processor\s*:/mg;
+    my ($model) = $cpuinfo =~ /^model name\s*:\s*(.+?)\s*$/m;
+    my (@nics, @macs);
+    for my $n (@{$ctx->{nics}}) {
+        my $up = carrier($n->{name});
+        push @nics, {name => $n->{name}, mac => $n->{mac}, driver => $n->{driver},
+                     up => (defined $up ? $up : $n->{up}) ? JSON::PP::true : JSON::PP::false};
+        push @macs, $n->{mac};
+    }
+    my @disks = map {
+        {name => $_->{name}, bytes => $_->{bytes}, kind => $_->{kind}, model => $_->{model},
+         removable => $_->{removable} ? JSON::PP::true : JSON::PP::false}
+    } @{$ctx->{disks}};
+    my $hvm = $env->{hvm_supported};
+    my $sb = $env->{secure_boot};
+    return {
+        macs => \@macs, serial => $dmi{product_serial}, uuid => lc($dmi{product_uuid} // ''),
+        manufacturer => $dmi{sys_vendor}, product => $dmi{product_name}, arch => $env->{arch},
+        inventory => {
+            memory_gib => ($env->{total_memory} // 0) / 1024, cpus => $cpus || undef, cpu_model => $model,
+            virtualization => defined $hvm ? ($hvm ? JSON::PP::true : JSON::PP::false) : undef,
+            boot => lc($env->{boot_type} // ''), secure_boot => defined $sb ? ($sb ? JSON::PP::true : JSON::PP::false)
+            : undef, nics => \@nics, disks => \@disks,
+        },
+    };
+}
+
+sub agent_screen {
+    my ($ctx, $url, $inv, $action, $message, $poll) = @_;
+    clear();
+    say_("$ctx->{product} $ctx->{version} - automatic provisioning agent");
+    say_('=' x 78);
+    my $server = join(' ', grep { defined && length } $inv->{manufacturer}, $inv->{product});
+    say_('Server:     ' . ($server || '?') . ($inv->{serial} ? ", serial $inv->{serial}" : ''));
+    say_('MACs:       ' . join(', ', @{$inv->{macs}}[0 .. ($#{$inv->{macs}} < 3 ? $#{$inv->{macs}} : 3)]));
+    say_("Controller: $url");
+    say_('');
+    my $text = uc($action) . ' - ' . ($message // '');
+    $text =~ s/[^\x20-\x7e]/?/g;
+    para($text, '');
+    say_('');
+    say_(sprintf('(asked at %s; asking again in %d s)', POSIX::strftime('%H:%M:%S', localtime), $poll))
+        if $action eq 'wait';
+}
+
+sub agent_main {
+    my ($ctx, $url) = @_;
+    require HTTP::Tiny;
+    my $http = HTTP::Tiny->new(timeout => 15, agent => "tulpar-agent/$ctx->{version}");
+    my $json = JSON::PP->new->utf8->canonical;
+    my $inv = agent_inventory($ctx);
+    my $body = $json->encode($inv);
+    my $max = $ENV{TULPAR_ASK_AGENT_MAX};              # the tests stop the loop
+    my $nap = $ENV{TULPAR_ASK_AGENT_SLEEP};
+    my $failed = 0;
+    for (my $round = 1; !defined $max || $round <= $max; $round++) {
+        my $r = $http->post($url, {headers => {'Content-Type' => 'application/json'}, content => $body});
+        my ($action, $message, $poll) = ('wait', '', 15);
+        if ($r->{success}) {
+            my $d = eval { $json->decode($r->{content}) } // {};
+            $action = $d->{action} // 'wait';
+            $action = 'wait' if $action !~ /^(wait|install|reboot|poweroff)$/;
+            $message = $d->{message} // '';
+            $poll = $d->{poll} // 15;
+            $poll = 15 if $poll !~ /^\d+$/ || $poll < 1 || $poll > 600;
+            $failed = 0;
+        } else {
+            $failed++;
+            $message = "the controller does not answer ($r->{status} $r->{reason}); asking again";
+            $poll = $failed * 5 > 60 ? 60 : $failed * 5;
+        }
+        agent_screen($ctx, $url, $inv, $action, $message, $poll);
+        return 0 if $action eq 'install';
+        return 5 if $action eq 'reboot';
+        return 4 if $action eq 'poweroff';
+        sleep(defined $nap ? $nap : $poll);
+    }
+    return 1;
+}
+
+sub main {
+    my $cmdline = $ENV{TULPAR_ASK_CMDLINE} // (slurp('/proc/cmdline') // '');
+    ($L) = $cmdline =~ /(?:^|\s)tulpar-lang=(en|kk)(?:\s|$)/;
+    $L //= 'ru';
+    my $defaults = load_json($DEFAULTS, 0);
+    my %d = (product => 'Tulpar VE', version => '', timezone => 'Asia/Almaty', keyboard => 'en-us', country => 'kz',
+             domain => 'tulpar.local', %$defaults);
+    my $env = load_json($RUN_ENV, 1);
+    my $ctx = {
+        env => $env, defaults => \%d, product => $d{product}, version => $d{version},
+        disks => disks_of($env), nics => nics_of($env), answer => {},
+    };
+    if (grep { $_ eq '--agent' } @ARGV) {
+        my ($url) = $cmdline =~ /(?:^|\s)tulpar-agent=(http:\/\/\S+)/;
+        if (!$url) {
+            say_('tulpar-agent: no http:// URL in the kernel arguments');
+            return 1;
+        }
+        return agent_main($ctx, $url);
+    }
+    font();
+    header($ctx, 0, '');
+    say_(hw_line($ctx));
+    my $mem = $env->{total_memory} // 0;
+    my $fatal;
+    if ($mem && $mem < $MIN_MEM_MIB) {
+        $fatal = t('too_little_mem', gib($mem * 2**20));
+    } elsif (!grep { $_->{fits} } @{$ctx->{disks}}) {
+        $fatal = t('no_disk', $MIN_GIB);
+    } elsif (!@{$ctx->{nics}}) {
+        $fatal = t('no_nic');
+    }
+    if ($fatal) {
+        say_('');
+        para($fatal);
+        say_('');
+        ask(t('fatal'));
+        return 1;
+    }
+    para(t('no_hvm')) if defined $env->{hvm_supported} && !$env->{hvm_supported};
+    para(t('low_mem', gib($mem * 2**20))) if $mem && $mem < $LOW_MEM_MIB;
+    say_('');
+    para(t('welcome'));
+    say_('');
+    my $in = ask(t('start'));
+    return 3 if $in =~ t('advanced');
+    step_disk($ctx);
+    step_net($ctx);
+    step_password($ctx);
+    while (1) {
+        my $change = summary($ctx);
+        last if !$change;
+        step_disk($ctx) if $change == 1;
+        step_net($ctx) if $change == 2;
+        step_password($ctx) if $change == 3;
+    }
+    write_answer($ctx);
+    say_('');
+    say_(t('written'));
+    return 0;
+}
+
+exit(main());

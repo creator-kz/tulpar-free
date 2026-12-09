@@ -1,0 +1,22 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{# «Лицензирование» → «Списки отзыва» (docs/STAGE19.md): the vendor's list the site holds and the upload of a new one #}
+{% set manage = can_root("licence.manage") %}
+{% block content %}
+{% include "parts/licence_head.html" %}
+
+<div class="card"><h2>{{ _("Список отзыва") }}</h2>
+{% if st.revocations %}<p>{{ _("Список поставщика № {number} от {issued}: отозвано лицензий — {count}.", number=st.revocations.number, issued=st.revocations.issued, count=st.revocations.count) }}</p>{% else %}<p class="muted">{{ _("Списка отзыва нет: он приходит с обновлениями или загружается здесь.") }}</p>{% endif %}
+{% if st.revocations_error %}<div class="msg err">{{ st.revocations_error }}</div>{% endif %}
+{% set revoked = st.licences|selectattr("revoked")|list %}
+{% if revoked %}<div class="tablewrap"><table><tr><th>{{ _("Ключ") }}</th><th>{{ _("Заказчик") }}</th><th>{{ _("Отозвана с") }}</th><th>{{ _("Причина") }}</th></tr>
+{% for l in revoked %}<tr><td><code>{{ l.id }}</code></td><td>{{ l.customer }}</td><td class="nowrap">{{ l.revoked }}</td><td>{{ reasons.get(l.revoked_reason, l.revoked_reason) }}</td></tr>{% endfor %}
+</table></div>{% endif %}
+<p class="small muted">{{ _("Отозванная лицензия перестаёт действовать со дня отзыва, как при истечении срока: 30 дней льготного срока, затем бесплатная редакция или только чтение. Принимается только список с номером больше принятого.") }}</p>
+{% if manage %}<form method="post" action="/licence/revocations" enctype="multipart/form-data" class="formgrid">{{ m.csrf_field(csrf) }}
+<label>{{ _("Файл списка отзыва") }}<input type="file" name="file" accept=".txt,text/plain" required></label>
+<div><button>{{ _("Загрузить список") }}</button></div>
+</form>{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+- name: SDN | node prerequisites
+  hosts: "{{ 'evi_nodes' if tulpar.components.sdn.enabled else 'none' }}"
+  gather_facts: false
+  tags: [sdn]
+  tasks:
+    - name: SDN | packages
+      ansible.builtin.include_role: {name: sdn, tasks_from: packages}
+
+# cluster-wide SDN objects once per PVE cluster, on its head (clusters in parallel): the SDN fabric first
+# (tulpar fabric apply), then controllers, zones, VNets, subnets, IPAM and one `pvesh set /cluster/sdn`
+- name: SDN | fabric, zones, VNets, subnets, controllers, IPAM
+  hosts: "{{ (tulpar | tulpar_cluster_hosts | join(',')) if tulpar.components.sdn.enabled else 'none' }}"
+  gather_facts: false
+  tags: [sdn]
+  roles:
+    - sdn
+
+# after the apply, on every node: the reverse-path filter exemption of exit nodes (several exit nodes per zone)
+- name: SDN | node settings after the apply
+  hosts: "{{ 'evi_nodes' if tulpar.components.sdn.enabled else 'none' }}"
+  gather_facts: false
+  tags: [sdn]
+  tasks:
+    - name: SDN | return path through other exit nodes
+      ansible.builtin.include_role: {name: sdn, tasks_from: return_path}

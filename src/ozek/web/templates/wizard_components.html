@@ -1,0 +1,22 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% import "macros.html" as m %}
+{% import "wizard_macros.html" as w %}
+<form method="post" action="/wizard/step/4" class="card" novalidate>
+  {{ m.csrf_field(csrf) }}{{ w.default_next() }}
+  {{ w.errsummary(has_errors) }}
+  <label class="opt"><input type="checkbox" checked disabled> <b>{{ cluster.title }}</b> — {{ cluster.desc }}<br>
+    <span class="small muted">{{ _("Выполняется всегда: проверка и базовая настройка узлов; кластер создаётся при двух узлах и более (сейчас узлов: {nodes_count}).", nodes_count=nodes_count) }}</span></label>
+  <fieldset class="opt-group"><legend>{{ _("Хранилище дисков ВМ — одно на площадку") }}</legend>
+  {% if errors.vm_storage %}<p class="msg err">{{ errors.vm_storage }}</p>{% endif %}
+  {% for c in vm_storages %}
+  <label class="opt"><input type="radio" name="vm_storage" value="{{ c.name|data }}"{% if c.checked %} checked{% endif %}> <b>{{ c.title }}</b> — {{ c.desc }}<br>
+    <span class="small muted">{{ c.note }}</span></label>
+  {% endfor %}
+  </fieldset>
+  {% for c in components if c.name not in ("ceph", "hoststore") %}
+  <label class="opt"><input type="checkbox" name="components" value="{{ c.name|data }}"{% if c.checked %} checked{% endif %}> <b>{{ c.title }}</b> — {{ c.desc }}<br>
+    <span class="small muted">{{ c.note }}</span></label>
+  {% endfor %}
+  <p class="small muted">{{ _("Параметры выбранных компонентов — на следующем шаге. Значения по умолчанию подходят для типовой площадки.") }}</p>
+  {{ w.nav(4) }}
+</form>

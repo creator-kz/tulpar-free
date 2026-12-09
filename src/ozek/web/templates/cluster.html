@@ -1,0 +1,35 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Кластер {cluster}", cluster=cl.name), _("Кластер EVI: площадки {sites}.", sites=(sites|map("data")|join(", ")) or "—"), actions="cluster:" ~ cl.name ~ "@" ~ (sites[0] if sites else "")) }}
+{% with ccluster=cl.name %}{% include "parts/cluster_tabs.html" %}{% endwith %}
+{% if tab == "perms" %}
+<div class="card"><h2>{{ _("Права на этот кластер") }}</h2>
+<p class="small">{{ _("Роли, которые действуют на кластер, его узлы и ВМ: назначенные на всю платформу, на кластер и на его площадки. Назначаются в разделе «Безопасность».") }}</p>
+{% if not can("security.manage") %}<p class="small">{{ _("Здесь только ваши назначения: все назначения видят администраторы безопасности.") }}</p>{% endif %}
+{% if perms %}<div class="tablewrap"><table>
+  <tr><th>{{ _("Кому") }}</th><th>{{ _("Роль") }}</th><th>{{ _("Где назначена") }}</th></tr>
+  {% for p in perms %}<tr><td class="mono small">{{ p.subject|data }}</td><td>{{ p.role_title }}</td><td>{{ p.where }}</td></tr>{% endfor %}
+</table></div>{% else %}{{ m.empty(_("Назначений, которые действуют на этот кластер, нет.")) }}{% endif %}
+<p class="small muted">{{ _("Учётная запись root@pam всегда имеет роль «Администратор» на всю платформу.") }}{% if legacy_admins %} {{ _("Администраторы EVI (права Sys.Modify и VM.Allocate на «/») — тоже.") }}{% endif %}</p>
+{% if can("security.manage") %}<p><a class="button" href="/security">{{ _("Безопасность") }}</a></p>{% endif %}
+</div>
+{% else %}
+{% if error %}<div class="msg warn">{{ _("API кластера: {e}", e=error) }}</div>{% endif %}
+<div class="card row">
+  <div><b>{{ sm.online }}</b> / {{ sm.nodes|length }} <span class="small muted">{{ _("узлов в сети") }}</span></div>
+  <div><b>{{ sm.running }}</b> / {{ sm.guests }} <span class="small muted">{{ _("ВМ и контейнеров работают") }}</span></div>
+  <div>{{ ngettext('<b>{n}</b> <span class="small muted">хранилище</span>', '<b>{n}</b> <span class="small muted">хранилища</span>', '<b>{n}</b> <span class="small muted">хранилищ</span>', sm.storages) }}</div>
+</div>
+<div class="card"><h2>{{ _("Узлы") }}</h2>
+{% if sm.nodes %}<div class="tablewrap"><table>
+  <tr><th>{{ _("Узел") }}</th><th>{{ _("Состояние") }}</th><th>{{ _("Процессор") }}</th><th>{{ _("Память") }}</th></tr>
+  {% for n in sm.nodes %}<tr><td><a href="/nodes/{{ cl.name|data }}/{{ n.node|data }}">{{ n.node|data }}</a></td>
+    <td><span class="badge {{ states.get(n.status, 'muted')|data }}">{{ {"online": _("в сети"), "offline": _("не в сети")}.get(n.status, _("неизвестно")) }}</span></td>
+    <td>{{ m.meter(100 * (n.cpu or 0)) if n.status == "online" else "—" }}</td>
+    <td>{{ m.meter(100 * (n.mem or 0) / (n.maxmem or 1)) if n.status == "online" else "—" }}</td></tr>{% endfor %}
+</table></div>{% else %}{{ m.empty(_("Нет данных.")) }}{% endif %}
+</div>
+{% endif %}
+{% endblock %}

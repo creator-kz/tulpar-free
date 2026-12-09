@@ -1,0 +1,7 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(title) }}
+<div class="card"><p>{{ message }}</p><p><a href="/">{{ _("На главную") }}</a></p></div>
+{% endblock %}

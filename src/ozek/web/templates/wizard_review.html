@@ -1,0 +1,65 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% import "macros.html" as m %}
+{% import "wizard_macros.html" as w %}
+{% set cfg = review.cfg %}
+<form method="post" action="/wizard/step/6" class="card" novalidate>
+  {{ m.csrf_field(csrf) }}{{ w.default_next() }}
+  {% if review.ok %}
+  <div class="msg ok">{{ _("Черновик корректен") }}{% if review.warnings %}{{ _("; есть предупреждения — они не мешают развёртыванию") }}{% endif %}.</div>
+  {% else %}
+  <div class="msg err" role="alert">{{ _("В черновике есть ошибки. Развёртывание станет доступно, когда они будут исправлены.") }}</div>
+  {% endif %}
+  {% for e in review.errors %}<div class="msg err">{{ _("Ошибка: {text}", text=e.text) }}{% if e.step %} — <a href="/wizard?step={{ e.step|data }}">{{ _("исправить на шаге {step}", step=e.step) }}</a>{% endif %}</div>{% endfor %}
+  {% for wn in review.warnings %}<div class="msg warn">{{ _("Предупреждение: {wn}", wn=wn) }}</div>{% endfor %}
+
+  {% if cfg %}
+  <div class="cols">
+    <div>
+      <h2>{{ _("Площадка") }}</h2>
+      <table class="kv">
+        <tr><th>{{ _("Имя / домен") }}</th><td>{{ cfg.site.name }} / {{ cfg.site.domain }}</td></tr>
+        <tr><th>{{ _("Режим / репозиторий") }}</th><td>{{ cfg.site.mode }} / {{ cfg.site.repository }}</td></tr>
+        <tr><th>{{ _("Часовой пояс / NTP") }}</th><td>{{ cfg.site.timezone }} / {{ cfg.site.ntp_servers|join(", ") }}</td></tr>
+        <tr><th>{{ _("DNS / уведомления") }}</th><td>{{ cfg.site.dns_servers|join(", ") }} / {{ cfg.site.mailto }}</td></tr>
+        <tr><th>{{ _("Сеть управления") }}</th><td class="mono">{{ _("{cidr}, шлюз {gateway}", cidr=cfg.network.management.cidr, gateway=cfg.network.management.gateway) }}{% if cfg.network.management.vlan %}, VLAN {{ cfg.network.management.vlan }}{% endif %}</td></tr>
+        <tr><th>{{ _("Служебный блок") }}</th><td class="mono">{{ cfg.network.management.services_start }}–{{ cfg.network.management.services_end }}</td></tr>
+        <tr><th>Ceph public / cluster</th><td class="mono">{{ cfg.network.ceph_public.cidr }}{% if cfg.network.ceph_public.vlan %} (VLAN {{ cfg.network.ceph_public.vlan }}){% endif %} / {{ cfg.network.ceph_cluster.cidr }}{% if cfg.network.ceph_cluster.vlan %} (VLAN {{ cfg.network.ceph_cluster.vlan }}){% endif %}</td></tr>
+        <tr><th>{{ _("Сеть узлов") }}</th><td>{{ _("настраивает Tulpar") if cfg.network.manage else _("управляет заказчик (Tulpar не меняет)") }}</td></tr>
+        <tr><th>{{ _("Контроллер") }}</th><td>{{ cfg.controller }}</td></tr>
+      </table>
+    </div>
+    <div>
+      <h2>{{ _("Компоненты") }}</h2>
+      <table>
+      {% for c in review.components %}<tr><td>{{ c.title }}</td><td>{{ m.badge("enabled" if c.enabled else "disabled", _("будет развёрнут") if c.enabled else _("не выбран")) }}</td></tr>{% endfor %}
+      </table>
+    </div>
+  </div>
+
+  <h2>{{ _("Узлы") }}</h2>
+  <div class="tablewrap"><table>
+    <tr><th>{{ _("Узел") }}</th><th>{{ _("Адрес") }}</th><th>Ceph public / cluster</th><th>{{ _("Кольца corosync") }}</th><th>{{ _("Опознание при установке") }}</th></tr>
+    {% for n in cfg.nodes %}
+    <tr><td>{{ n.name }}{% if n.controller %} {{ _('<span class="pill">контроллер</span>') }}{% endif %}</td><td class="mono">{{ n.ip }}</td>
+      <td class="mono">{{ n.ceph_public_ip }} / {{ n.ceph_cluster_ip }}</td><td class="mono">{{ n.links|join(", ") }}</td>
+      <td class="small mono">{% for k, v in n.match.items() %}{{ k }}: {{ v|join(", ") if v is not string else v }} {% else %}—{% endfor %}</td></tr>
+    {% endfor %}
+  </table></div>
+
+  <h2>{{ _("Виртуальные машины") }}</h2>
+  {% if review.guests %}
+  <div class="tablewrap"><table>
+    <tr><th>{{ _("Компонент") }}</th><th>{{ _("Имя") }}</th><th>{{ _("Тип") }}</th><th>{{ _("Адрес") }}</th><th>{{ _("Узел") }}</th></tr>
+    {% for g in review.guests %}
+    <tr><td>{{ g.title }}</td><td>{{ g.name }}</td><td>{{ _("ВМ") if g.kind == "vm" else _("контейнер") }}</td><td class="mono">{{ g.ip }}</td><td>{{ g.node or _("авто") }}</td></tr>
+    {% endfor %}
+  </table></div>
+  {% else %}{{ m.empty(_("Выбранные компоненты не создают ВМ.")) }}{% endif %}
+  <details><summary>{{ _("План текстом (как tulpar plan)") }}</summary><pre class="mono">{{ review.summary|join("\n") }}</pre></details>
+  {% endif %}
+
+  <h2>Seed (site.yaml)</h2>
+  <p class="small muted">{{ _('Так будет выглядеть {seed_path} после запуска. <a href="/wizard/draft.yaml">Скачать черновик</a>', seed_path=seed_path) }}</p>
+  <pre class="log">{{ yaml }}</pre>
+  {{ w.nav(6, next_disabled=not review.ok) }}
+</form>

@@ -1,0 +1,159 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+- name: Base | check EVI version
+  ansible.builtin.command: pveversion
+  register: evi_base_version
+  changed_when: false
+
+- name: Base | assert supported platform
+  ansible.builtin.assert:
+    that:
+      - evi_base_version.stdout is search('pve-manager/9\.')
+      - (ansible_facts.architecture | default(ansible_architecture)) in (['x86_64'] if tulpar.site.arch == 'amd64' else ['aarch64'])
+    fail_msg: >-
+      Узел {{ inventory_hostname }}: ожидается EVI 9.x на {{ tulpar.site.arch }},
+      найдено '{{ evi_base_version.stdout }}' / {{ ansible_facts.architecture | default('?') }}
+    quiet: true
+
+- name: Base | the keys and certificates of a node before its cluster (a first boot cut short)
+  ansible.builtin.include_tasks: certs.yml
+
+- name: Base | apt repositories
+  ansible.builtin.include_tasks: repos.yml
+  tags: [repos]
+
+# the zone from the link itself: timedatectl asks systemd-timedated over D-Bus, and on a loaded node the answer timed
+# out — the reading came back empty and the setting failed the whole job (1.10.0 system test: «Failed to set time
+# zone: Connection timed out» on a re-apply)
+- name: Base | current timezone
+  ansible.builtin.command: readlink /etc/localtime
+  register: evi_base_tz
+  changed_when: false
+  failed_when: false
+
+- name: Base | timezone
+  ansible.builtin.command: "timedatectl set-timezone {{ tulpar.site.timezone }}"
+  when: (evi_base_tz.stdout | default('')).split('zoneinfo/') | last != tulpar.site.timezone
+  changed_when: true
+  register: evi_base_tz_set
+  retries: 3
+  delay: 15
+  until: evi_base_tz_set.rc == 0
+
+- name: Base | chrony sources
+  ansible.builtin.template:
+    src: chrony-tulpar.sources.j2
+    dest: /etc/chrony/sources.d/tulpar.sources
+    mode: "0644"
+  notify: Restart chrony
+
+- name: Base | disable default chrony pool when custom NTP is set
+  ansible.builtin.replace:
+    path: /etc/chrony/chrony.conf
+    regexp: '^(pool .*)$'
+    replace: '# \1  # disabled by Tulpar'
+  when: tulpar.site.ntp_servers | length > 0
+  notify: Restart chrony
+
+- name: Base | /etc/hosts entries for all nodes
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "# {mark} TULPAR NODES"
+    block: |
+      {% for n in tulpar.nodes %}
+      {{ n.ip }} {{ n.fqdn }} {{ n.name }}
+      {% endfor %}
+
+- name: Base | /etc/tulpar
+  ansible.builtin.file:
+    path: /etc/tulpar
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Base | sysctl
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/80-tulpar-base.conf
+    mode: "0644"
+    content: |
+      # Managed by Tulpar
+      {% for k, v in evi_base_sysctl.items() %}
+      {{ k }} = {{ v }}
+      {% endfor %}
+  notify: Apply sysctl
+
+- name: Base | controller public key directory
+  ansible.builtin.file:
+    path: /etc/tulpar/ssh
+    state: directory
+    mode: "0700"
+
+- name: Base | distribute controller public key (used for guest injection)
+  ansible.builtin.copy:
+    src: "{{ evi_base_controller_pubkey }}"
+    dest: "{{ evi_base_controller_pubkey }}"
+    mode: "0644"
+  when: inventory_hostname != tulpar.controller
+
+- name: Base | authorize controller key for root
+  ansible.builtin.lineinfile:
+    path: /root/.ssh/authorized_keys
+    line: "{{ lookup('ansible.builtin.file', evi_base_controller_pubkey) }}"
+    create: true
+    mode: "0600"
+
+# ANS-04 (the audit of 1.18.0): the key of a controller before (made again, another controller) stayed for good
+- name: Base | forget the keys of controllers before
+  ansible.builtin.lineinfile:
+    path: /root/.ssh/authorized_keys
+    regexp: "^(?!{{ lookup('ansible.builtin.file', evi_base_controller_pubkey) | trim | regex_escape }}$).*\\stulpar-controller@\\S+$"
+    state: absent
+
+# ANS-04, DAST-07 (the audit of 1.18.0): sshd was hardened only by the optional «tulpar finalize» — root logged in
+# with a password from every network until then. The controller's key is authorized above: from here root logs in with
+# keys only (evi_base_ssh_password: true keeps the password — a stand), no X11, no SHA-1 or 64-bit MACs.
+# The switch is a yes/no, no secret: it is read into vars, so the file's content carries no «_password» and the task
+# keeps its output for the journal (tools/audit_no_log.py asks no_log of a task that names one).
+- name: Base | sshd of the node
+  vars:
+    evi_base_sshd_keys_only: "{{ not (evi_base_ssh_password | default(false) | bool) }}"
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/80-tulpar-base.conf
+    mode: "0644"
+    content: |
+      # Managed by Tulpar (evi_base): the first value read wins, so these come before the files after them
+      {% if evi_base_sshd_keys_only | bool %}
+      PermitRootLogin prohibit-password
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      {% endif %}
+      X11Forwarding no
+      MACs -hmac-sha1,hmac-sha1-etm@openssh.com,umac-64@openssh.com,umac-64-etm@openssh.com
+  register: evi_base_r_sshd
+
+# checked and reloaded here, not by a handler at the play's end: a failure later in the play would skip the handler,
+# and the next run, the file unchanged, would never reload sshd — the node would keep taking passwords
+- name: Base | sshd accepts its configuration
+  ansible.builtin.command: sshd -t
+  changed_when: false
+  when: evi_base_r_sshd is changed  # noqa: no-handler - see above: reloaded at once, not at the play's end
+
+- name: Base | sshd reloaded
+  ansible.builtin.systemd:
+    name: ssh
+    state: reloaded
+  when: evi_base_r_sshd is changed  # noqa: no-handler - see above: reloaded at once, not at the play's end
+
+- name: Base | ensure root has an SSH key (needed for cluster join)
+  ansible.builtin.command: ssh-keygen -t ed25519 -N "" -f /root/.ssh/id_ed25519 -q
+  args:
+    creates: /root/.ssh/id_ed25519
+
+- name: Base | local storage content (snippets/import for cloud-init VMs)
+  ansible.builtin.include_tasks: storage_local.yml
+
+- name: Base | network (VLAN-aware bridge, bonds, Ceph/corosync VLAN interfaces)
+  ansible.builtin.include_tasks: network.yml
+  when: evi_base_manage_network | bool
+  tags: [network]

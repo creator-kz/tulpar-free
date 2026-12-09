@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# The join itself (join.yml; this node has no corosync configuration). Before anything changes: the head
+# must run this node's cluster without a QDevice and root must have an SSH key. Then SSH trust both ways
+# and `pvecm add <head> --use_ssh 1` (ssh-copy-id -i id_rsa, then ssh: no interactive prompt possible).
+- name: Join | corosync configuration of the head
+  ansible.builtin.slurp:
+    src: /etc/pve/corosync.conf
+  delegate_to: "{{ evi_cluster_head }}"
+  register: evi_cluster_head_cs
+
+- name: Join | the keys and certificates of this node before its cluster
+  ansible.builtin.include_role:
+    name: evi_base
+    tasks_from: certs
+
+# id_ed25519 comes from evi_base, id_rsa from EVI: every root key is authorized on the head
+- name: Join | public keys of root on this node
+  ansible.builtin.shell: cat /root/.ssh/id_ed25519.pub /root/.ssh/id_rsa.pub 2>/dev/null || true
+  register: evi_cluster_pub
+  changed_when: false
+  check_mode: false
+
+- name: Join | the head runs the cluster of this node without QDevice, root has an SSH key
+  ansible.builtin.assert:
+    that:
+      - evi_cluster_join_problems | length == 0
+    fail_msg: "{{ evi_cluster_join_problems | join(' ') }}"
+    quiet: true
+  vars:
+    evi_cluster_head_conf: "{{ evi_cluster_head_cs.content | b64decode | tulpar_corosync }}"
+    evi_cluster_join_problems: >-
+      {{ ([('Головной узел ' ~ evi_cluster_head ~ ' состоит в кластере «' ~ evi_cluster_head_conf.cluster_name
+            ~ '», а узел ' ~ inventory_hostname ~ ' по seed входит в «' ~ evi_cluster_def.name
+            ~ '» — присоединение остановлено.')] if evi_cluster_head_conf.cluster_name != evi_cluster_def.name else [])
+         + ([('Кластер ' ~ evi_cluster_def.name ~ ' использует QDevice: EVI не добавляет узлы в такой кластер. На '
+              ~ evi_cluster_head ~ ' выполните «pvecm qdevice remove» и повторите развёртывание кластера — QDevice будет'
+              ~ ' настроен заново, если число узлов останется чётным.')] if evi_cluster_head_conf.qdevice is not none else [])
+         + ([('Узел ' ~ inventory_hostname ~ ': нет ключа SSH root (/root/.ssh/id_ed25519.pub или id_rsa.pub) —'
+              ~ ' выполните базовую настройку (10-evi-base.yml) и повторите.')]
+            if evi_cluster_pub.stdout_lines | select('match', '^ssh-') | list | length == 0 else []) }}
+
+- name: Join | authorize this node on the head
+  ansible.builtin.lineinfile:
+    path: /root/.ssh/authorized_keys
+    line: "{{ item }}"
+    create: true
+    mode: "0600"
+  loop: "{{ evi_cluster_pub.stdout_lines | select('match', '^ssh-') | list }}"
+  loop_control:
+    label: "{{ item.split()[:1] | join }}"
+  delegate_to: "{{ evi_cluster_head }}"
+
+# the head's host keys are read over the controller's own connection to the head (its key is pinned in
+# /var/lib/tulpar/known_hosts), not scanned from the network: nobody in the middle can slip in a key at the join
+- name: Join | host keys of the head
+  ansible.builtin.shell: cat /etc/ssh/ssh_host_*_key.pub
+  register: evi_cluster_head_hostkeys
+  changed_when: false
+  check_mode: false
+  delegate_to: "{{ evi_cluster_head }}"
+
+- name: Join | trust the head's host keys
+  ansible.builtin.lineinfile:
+    path: /root/.ssh/known_hosts
+    line: "{{ evi_cluster_head_ip }} {{ item.split()[:2] | join(' ') }}"
+    create: true
+    mode: "0600"
+  loop: "{{ evi_cluster_head_hostkeys.stdout_lines | select('match', '^(ssh-|ecdsa-)') | list }}"
+  loop_control:
+    label: "{{ item.split()[:1] | join }}"
+
+- name: Join | evi cluster add (head {{ evi_cluster_head }})
+  ansible.builtin.command:
+    argv: "{{ ['pvecm', 'add', evi_cluster_head_ip, '--use_ssh', '1'] + (node.links | tulpar_corosync_links) }}"
+  register: evi_cluster_join
+  changed_when: true
+
+- name: Join | wait until the node sees a quorate cluster
+  ansible.builtin.command: pvecm status
+  register: evi_cluster_jstatus
+  until: >-
+    evi_cluster_jstatus.rc == 0 and
+    (evi_cluster_jstatus.stdout is search('Quorate:\\s+Yes'))
+  retries: "{{ (evi_cluster_join_timeout / 5) | int }}"
+  delay: 5
+  changed_when: false

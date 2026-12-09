@@ -1,0 +1,27 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% import "macros.html" as m %}
+{% import "wizard_macros.html" as w %}
+<form method="post" action="/wizard/step/5" class="card" novalidate>
+  {{ m.csrf_field(csrf) }}{{ w.default_next() }}
+  {{ w.errsummary(has_errors) }}
+  {% if not sections %}{{ m.empty(_("Выбранные компоненты не требуют параметров — переходите дальше.")) }}{% endif %}
+  {% for s in sections %}
+  <fieldset id="p-{{ s.name|data }}">
+    <legend>{{ s.title }}</legend>
+    <p class="small muted">{{ _("{desc} Секция <code>components.{name}</code> seed; пустое поле — значение по умолчанию.", desc=s.desc, name=s.name) }}</p>
+    {% if s.error %}<div class="msg err" role="alert">{{ s.error }}</div>{% endif %}
+    <div class="formgrid">
+    {% for f in s.main %}{{ w.param(f) }}{% endfor %}
+    </div>
+    {% if s.other %}
+    <details{% if s.other_open %} open{% endif %}>
+      <summary>{{ _("Дополнительные параметры ({other})", other=s.other|length) }}</summary>
+      <div class="formgrid">
+      {% for f in s.other %}{{ w.param(f) }}{% endfor %}
+      </div>
+    </details>
+    {% endif %}
+  </fieldset>
+  {% endfor %}
+  {{ w.nav(5) }}
+</form>

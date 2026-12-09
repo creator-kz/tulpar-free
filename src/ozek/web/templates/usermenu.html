@@ -1,0 +1,21 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{# The user's menu of the header (docs/STAGE18.md §3): the profile, the language, the theme, signing out. Without
+   JavaScript: a <details>, each choice a button of a form. -#}
+<details class="usermenu">
+  <summary class="user" title="{{ _('Вы вошли как {user}', user=user) }}{% if roles %}; {{ _('роли: {roles}', roles=roles|join(', ')) }}{% endif %}">{{ user }}</summary>
+  <div class="menu" role="menu">
+    {% if not SVC %}<a href="/profile" role="menuitem">{{ _("Мой профиль") }}</a>{% endif %}
+    <form method="post" action="/profile/prefs" class="choice" aria-label="{{ _('Язык') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf|data }}"><input type="hidden" name="next" value="{{ (path or '/')|data }}">
+      <span class="lbl">{{ _("Язык") }}</span>
+      {% for code in LANGS %}<button name="lang" value="{{ code|data }}" lang="{{ code|data }}" class="link"{% if code == lang %} aria-pressed="true"{% endif %}>{{ LANG_NAMES[code] }}</button>{% endfor %}
+    </form>
+    <form method="post" action="/profile/prefs" class="choice" aria-label="{{ _('Тема') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf|data }}"><input type="hidden" name="next" value="{{ (path or '/')|data }}">
+      <span class="lbl">{{ _("Тема") }}</span>
+      {# 1.21.0: the three looks (docs/STAGE21.md §1); «светлая» and «тёмная» of 1.18 are «объёмный реализм» and «линии» #}
+      {% for code, label in (("auto", _("как в системе")), ("lines", _("линии логотипа")), ("volume", _("объёмный реализм")), ("steppe", _("степь и небо"))) %}<button name="theme" value="{{ code }}" class="link"{% if theme == code %} aria-pressed="true"{% endif %}>{{ label }}</button>{% endfor %}
+    </form>
+    <form method="post" action="/logout"><input type="hidden" name="_csrf" value="{{ csrf|data }}"><button class="link" role="menuitem">{{ _("Выйти") }}</button></form>
+  </div>
+</details>

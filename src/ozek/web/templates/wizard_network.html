@@ -1,0 +1,23 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% import "macros.html" as m %}
+{% import "wizard_macros.html" as w %}
+<form method="post" action="/wizard/step/2" class="card" novalidate>
+  {{ m.csrf_field(csrf) }}{{ w.default_next() }}
+  {{ w.errsummary(has_errors) }}
+  {% for g in groups %}
+  <h2>{{ g.title }}</h2>
+  <div class="formgrid">
+  {% for f in g.fields %}
+    {{ w.field(f, raw.get(f.name, ""), errors.get(f.name)) }}
+  {% endfor %}
+  </div>
+  {% if loop.first %}
+  {% if block %}
+  <p class="small muted">{{ _('Служебный блок: <span class="mono">{value}–{value2}</span>. VIP балансировщика — <span class="mono">{value}</span>, балансировщики — <span class="mono">{value3}, {value4}</span>, DNS — <span class="mono">{value5}, {value6}</span>, контроллеры домена — <span class="mono">{value7}, {value8}</span>, PBS — <span class="mono">{value9}</span>, Kubernetes — с <span class="mono">{value10}</span>. Адреса узлов должны быть вне блока.', value=block[0], value2=block[1], value3=block[0] + 1, value4=block[0] + 2, value5=block[0] + 3, value6=block[0] + 4, value7=block[0] + 5, value8=block[0] + 6, value9=block[0] + 7, value10=block[0] + 10) }}</p>
+  {% else %}
+  <p class="small muted">{{ _("Служебный блок из 40 адресов будет рассчитан по подсети управления.") }}</p>
+  {% endif %}
+  {% endif %}
+  {% endfor %}
+  {{ w.nav(2) }}
+</form>

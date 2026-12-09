@@ -1,0 +1,17 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{# The tabs of a VM (docs/STAGE18.md §3): Сводка, Мониторинг, Настройка, Права, Снимки, Резервные копии, Задачи —
+   what is done to it (clone, move, template and delete) at the end, as in «Действия». Настройка has its parts:
+   the hardware, the options, the firewall. Needs: cluster, vmid, tab. -#}
+{% set gbase = "/guests/" ~ cluster ~ "/" ~ vmid %}
+{% set top = "config" if tab in ("hardware", "options", "firewall") else tab %}
+<nav class="tabs objtabs" aria-label="{{ _('Разделы ВМ') }}">
+  {% for t, title, href in [("summary", _("Сводка"), gbase), ("monitor", _("Мониторинг"), "/metrics/guests/" ~ cluster ~ "/" ~ vmid), ("config", _("Настройка"), gbase ~ "?tab=hardware"), ("perms", _("Права"), gbase ~ "?tab=perms"), ("snapshots", _("Снимки"), gbase ~ "?tab=snapshots"), ("backup", _("Резервные копии"), gbase ~ "?tab=backup"), ("tasks", _("Задачи"), gbase ~ "?tab=tasks")] if (t != "backup" or has_page("pve_backups")) and (t != "monitor" or has_page("metrics")) %}
+  <a href="{{ href|data }}"{% if top == t %} class="active" aria-current="page"{% endif %}>{{ title }}</a>
+  {% endfor %}
+  <span class="tabs-end">{% for t, title in [("clone", _("Клонирование")), ("migrate", _("Перенос")), ("danger", _("Шаблон и удаление"))] %}<a href="{{ gbase|data }}?tab={{ t|data }}"{% if tab == t %} class="active" aria-current="page"{% endif %}>{{ title }}</a>{% endfor %}</span>
+</nav>
+{% if top == "config" %}
+<nav class="subtabs" aria-label="{{ _('Настройка ВМ') }}">
+  {% for t, title, href in [("hardware", _("Оборудование"), gbase ~ "?tab=hardware"), ("options", _("Параметры"), gbase ~ "?tab=options"), ("firewall", _("Межсетевой экран"), gbase ~ "/firewall")] %}<a href="{{ href|data }}"{% if tab == t %} class="active" aria-current="page"{% endif %}>{{ title }}</a>{% endfor %}
+</nav>
+{% endif %}

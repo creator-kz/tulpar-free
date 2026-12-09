@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Node log forwarding (docs/STAGE5.md §4): the syslog sinks of /etc/tulpar/security.yaml marked «и журналы узлов»
+# receive the journal of every node through rsyslog (TLS checked against the sink's CA, disk queue). Run by the
+# console («Безопасность → Пересылка журналов → Применить на узлах») as a part of the component «cluster»; without
+# such sinks the configuration is removed.
+- name: Log forwarding | nodes
+  hosts: evi_nodes
+  gather_facts: false
+  tags: [log_forward]
+  roles:
+    - log_forward

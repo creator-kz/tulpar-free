@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: BUSL-1.1
+[Unit]
+Description=Tulpar VE: the screen of the node on tty1 (DCUI)
+Documentation=file:///usr/share/doc/tulpar/ru/INSTALL.md
+# the login prompt of tty1 gives way to the screen of the node; tty2…tty6 keep theirs (Alt+F2…F6)
+Conflicts=getty@tty1.service autovt@tty1.service
+After=systemd-user-sessions.service plymouth-quit-wait.service pve-cluster.service
+Before=getty.target
+# a container has no screen; a system without a first console neither
+ConditionVirtualization=!container
+ConditionPathExists=/dev/tty1
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/tulpar dcui
+Restart=always
+RestartSec=2
+# the getty of tty1 does not start while this directory exists (packaging/systemd-dropins/getty@tty1.service.d)
+RuntimeDirectory=tulpar-dcui
+StandardInput=tty-force
+StandardOutput=tty
+StandardError=journal
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=no
+UtmpIdentifier=tty1
+Environment=TERM=linux LANG=C.UTF-8 LC_ALL=C.UTF-8 ESCDELAY=50 TULPAR_DCUI_KIOSK=1
+
+[Install]
+WantedBy=multi-user.target

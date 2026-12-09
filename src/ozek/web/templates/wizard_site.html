@@ -1,0 +1,13 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% import "macros.html" as m %}
+{% import "wizard_macros.html" as w %}
+<form method="post" action="/wizard/step/1" class="card" novalidate>
+  {{ m.csrf_field(csrf) }}{{ w.default_next() }}
+  {{ w.errsummary(has_errors) }}
+  <div class="formgrid">
+  {% for f in fields %}
+    {{ w.field(f, raw.get(f.name, ""), errors.get(f.name)) }}
+  {% endfor %}
+  </div>
+  {{ w.nav(1) }}
+</form>

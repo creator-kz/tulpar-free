@@ -1,0 +1,36 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Справка"), _("Как устроена консоль Ozek, что делают компоненты, какие проверки и оповещения есть, где найти отчёты и протоколы.")) }}
+<div class="tabs">{{ _('<a href="#about">О консоли</a><a href="#components">Компоненты</a><a href="#checks">Проверки</a><a href="#alerts">Оповещения</a><a href="#fabric">Сетевая фабрика</a><a href="#cli">Командная строка</a><a href="#glossary">Термины</a><a href="#faq">Вопросы</a>') }}</div>
+<div class="card" id="about"><h2>{{ _("О консоли") }}</h2>
+<p>{{ _("Ozek — консоль администрирования, мониторинга и отчётности платформы Tulpar (EVI 9.2). Она работает отдельной службой <code>ozek</code> на порту 8443. Служба <code>ozek-monitor</code> раз в минуту собирает метрики, по расписанию запускает проверки компонентов и строит отчёты.") }}</p>
+<ul>
+<li>{{ _("<b>Состояние</b> — обзор, мониторинг (узлы, хранилища, Ceph, ВМ, проверки), оповещения, оборудование узлов (драйверы, микропрограммы, сетевые карты, идентификаторы FC/iSCSI/NVMe для команды СХД).") }}</li>
+<li>{{ _("<b>Управление</b> — компоненты (включение, отключение, удаление, параметры, проверки), площадка (seed и версии), площадки и кластеры, группы доступности, СХД (LUN, пути multipath, загрузка с СХД, подключение общих хранилищ, цели iSCSI), сетевая фабрика (туннели WireGuard, BGP EVPN и VNet между площадками), оптимизация узлов, мастер развёртывания, миграция VMware.") }}</li>
+<li>{{ _("<b>Операции</b> — задания с журналами, журнал аудита.") }}</li>
+<li>{{ _("<b>Отчётность</b> — отчёты (доступность, ёмкость, инциденты, события) и приёмо-сдаточные испытания (ПСИ) с протоколами.") }}</li>
+<li>{{ _("<b>Система</b> — настройки мониторинга, порогов, уведомлений и расписания отчётов.") }}</li>
+</ul>
+<p>{{ _('Внешние системы (CMDB, мониторинг, СЭД) работают с платформой через интеграционный API — операции, права и документ OpenAPI: <a href="/help/api">Справка: API</a>.') }}</p>
+<p>{{ _('<a href="/help/guide">Руководство администратора</a> описывает каждую страницу и каждое действие консоли; кнопка «?» в шапке страницы открывает её раздел.') }}</p></div>
+<div class="card" id="components"><h2>{{ _("Компоненты") }}</h2><dl class="ref">
+{% for k, c in components.items() %}<dt><a href="/components/{{ k|data }}">{{ c.title }}</a> <span class="mono small muted">{{ k }}</span></dt><dd>{{ c.desc }}</dd>{% endfor %}
+</dl></div>
+<div class="card" id="checks"><h2>{{ _("Проверки (ПМИ)") }}</h2>
+<p class="small muted">{{ _("Тип: А — автоматическая (только чтение), Ф — функциональная (создаёт и удаляет временные объекты), Ц — шаг цикла отключения/включения, ручная — выполняется при ПСИ вручную.") }}</p>
+<div class="tablewrap"><table><tr><th>ID</th><th>{{ _("Проверка") }}</th><th>{{ _("Метод") }}</th><th>{{ _("Ожидаемый результат") }}</th><th>{{ _("Тип") }}</th></tr>
+{% for c in checks %}<tr><td class="mono nowrap">{{ c.id }}</td><td>{{ c.title }}</td><td class="small">{{ c.method }}</td><td class="small">{{ c.expected }}</td><td class="small">{{ _("ручная") if c.manual else c.type }}</td></tr>{% endfor %}
+</table></div></div>
+<div class="card" id="alerts"><h2>{{ _("Правила оповещений") }}</h2>
+{% if rules %}<table><tr><th>{{ _("Правило") }}</th><th>{{ _("Важность") }}</th><th>{{ _("Описание") }}</th></tr>
+{% for r in rules %}<tr><td><b>{{ r.title }}</b> <span class="mono small muted">{{ r.id }}</span></td><td>{{ m.badge(r.severity) }}</td><td class="small">{{ r.description }}</td></tr>{% endfor %}</table>{% else %}{{ m.empty(_("Правила недоступны.")) }}{% endif %}</div>
+<div class="card" id="fabric"><h2>{{ _("Сетевая фабрика") }}</h2>
+<p>{{ _('Раздел «Управление → <a href="/fabric">Сетевая фабрика</a>» показывает сеть ВМ, растянутую на все площадки кластера: EVPN-VXLAN поверх туннелей WireGuard между узлами (или маршрутизируемой сети ЦОД). Описание фабрики в seed — раздел <code>components.sdn.fabric</code> (docs/ru/FABRIC.md); применяет её компонент SDN.') }}</p>
+<dl class="ref">{% for t, d in fabric %}<dt>{{ t }}</dt><dd>{{ d }}</dd>{% endfor %}</dl></div>
+<div class="card" id="cli"><h2>{{ _("Командная строка (на контроллере, root)") }}</h2><table>
+{% for cmd, desc in cli %}<tr><td class="mono">{{ cmd }}</td><td>{{ desc }}</td></tr>{% endfor %}</table></div>
+<div class="card" id="glossary"><h2>{{ _("Термины") }}</h2><dl class="ref">{% for t, d in glossary %}<dt>{{ t }}</dt><dd>{{ d }}</dd>{% endfor %}</dl></div>
+<div class="card" id="faq"><h2>{{ _("Частые вопросы") }}</h2><dl class="ref">{% for q, a in faq %}<dt>{{ q }}</dt><dd>{{ a }}</dd>{% endfor %}</dl></div>
+{% endblock %}

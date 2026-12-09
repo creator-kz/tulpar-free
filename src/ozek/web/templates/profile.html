@@ -1,0 +1,24 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{# «Мой профиль» (docs/STAGE18.md §2.5, §4): the person's own language and theme #}
+{% block content %}
+{{ m.header(_("Мой профиль"), _("Язык и тема консоли — ваши собственные; бот, SMS и звонки говорят с вами на вашем языке.")) }}
+
+<form method="post" action="/profile/prefs" class="card">
+  {{ m.csrf_field(csrf) }}<input type="hidden" name="next" value="/profile">
+  <h2>{{ _("Язык") }}</h2>
+  <fieldset class="choices">
+    <legend class="visually-hidden">{{ _("Язык интерфейса") }}</legend>
+    <label><input type="radio" name="lang" value=""{% if not mine.lang %} checked{% endif %}> {{ _("язык площадки ({name})", name=LANG_NAMES[site_lang]) }}</label>
+    {% for code in LANGS %}<label lang="{{ code|data }}"><input type="radio" name="lang" value="{{ code|data }}"{% if mine.lang == code %} checked{% endif %}> {{ LANG_NAMES[code] }}</label>{% endfor %}
+  </fieldset>
+  <h2>{{ _("Тема") }}</h2>
+  <fieldset class="choices">
+    <legend class="visually-hidden">{{ _("Тема оформления") }}</legend>
+    {% for code in THEMES %}<label><input type="radio" name="theme" value="{{ code|data }}"{% if mine.theme == code %} checked{% endif %}> {{ {"auto": _("как в системе"), "lines": _("линии логотипа"), "volume": _("объёмный реализм"), "steppe": _("степь и небо")}[code] }}</label>{% endfor %}
+  </fieldset>
+  <p><button type="submit" class="primary">{{ _("Сохранить") }}</button></p>
+  <p class="small muted">{{ _("Пользователь: {user}. Язык площадки задаётся в «Настройки» → «Интерфейс».", user=user) }}</p>
+</form>
+{% endblock %}

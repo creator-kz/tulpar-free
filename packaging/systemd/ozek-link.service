@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: BUSL-1.1
+[Unit]
+Description=Ozek: канал к API узлов (SSH, служба активного контроллера)
+Documentation=file:///usr/share/doc/tulpar/ru/ADMIN.md
+# Part of tulpar-controller.target: runs on the active controller, moves with the role. The console (ozek.service)
+# reaches the nodes' API services through this channel, so it starts after it.
+After=network-online.target pve-cluster.service tulpar-firstboot-post.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/ozek link run
+Restart=always
+RestartSec=5
+UMask=0077
+# the controller's SSH key and the pinned host keys; no privileges gained through setuid files
+NoNewPrivileges=yes
+# /run/ozek-link (0700): the forwarded API sockets, the control sockets, status.json
+RuntimeDirectory=ozek-link
+RuntimeDirectoryMode=0700
+Environment=PYTHONUNBUFFERED=1
+# one master per remote node, each a few descriptors
+LimitNOFILE=8192
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+- name: Metrics | packages (dependencies of the tulpar package; installed here when a node misses them)
+  ansible.builtin.apt:
+    name: "{{ metrics_packages }}"
+    state: present
+    install_recommends: false
+
+- name: Metrics | systemd sees the drop-ins of the tulpar package
+  ansible.builtin.systemd:
+    daemon_reload: true
+  changed_when: false
+
+- name: Metrics | TSDB replica
+  ansible.builtin.include_tasks: tsdb.yml
+  when: inventory_hostname in metrics_tsdb_nodes
+
+- name: Metrics | clusters (document, EVI metric server)
+  ansible.builtin.include_tasks: cluster.yml
+
+- name: Metrics | agent of this node
+  ansible.builtin.include_tasks: node.yml

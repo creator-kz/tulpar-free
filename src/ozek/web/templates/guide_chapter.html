@@ -1,0 +1,14 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% block content %}
+{% if chapter.fallback %}<div class="msg info guide-fallback" role="note">{{ _("Эта глава ещё не переведена — показан русский текст.") }}</div>{% endif %}
+<div class="guide-layout">
+<nav class="card guide-side" aria-label="{{ _('Разделы главы') }}">
+{% include "guide_form.html" %}
+<ol>{% for s in chapter.sections %}<li class="lvl{{ s.level }}"><a href="#{{ s.anchor|data }}">{{ s.title|data }}</a></li>{% endfor %}</ol>
+<p class="small"><a href="/help/guide">{{ _("Содержание") }}</a></p>
+</nav>
+<article class="card guide">{{ html }}</article>
+</div>
+<nav class="guide-pager" aria-label="{{ _('Главы') }}">{% if prev %}<a href="/help/guide/{{ prev.slug|data }}">← {{ prev.title|data }}</a>{% endif %}<span class="spacer"></span>{% if next %}<a href="/help/guide/{{ next.slug|data }}">{{ next.title|data }} →</a>{% endif %}</nav>
+{% endblock %}

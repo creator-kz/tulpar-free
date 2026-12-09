@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Full deployment of the open core in one run (the `tulpar deploy` runner calls playbooks one by one instead;
+# the components of the closed modules: site-commercial.yml)
+- name: Preflight
+  ansible.builtin.import_playbook: 00-preflight.yml
+- name: Base
+  ansible.builtin.import_playbook: 10-evi-base.yml
+- name: Cluster
+  ansible.builtin.import_playbook: 20-cluster.yml
+- name: Metrics
+  ansible.builtin.import_playbook: 25-metrics.yml
+- name: Ceph
+  ansible.builtin.import_playbook: 30-ceph.yml
+- name: SDN
+  ansible.builtin.import_playbook: 40-sdn.yml

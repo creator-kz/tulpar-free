@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Ceph: one Ceph cluster per PVE cluster (docs/STAGE1.md §4). Placement (MON/MGR/MDS, failure domain, pool
+# sizes) comes from the cluster's `ceph` entry of the model; models without `topology` use components.ceph.
+# MON/MGR and OSDs are created in rounds (round N: the N-th host of every cluster): clusters proceed in
+# parallel, a cluster never gets two of them at once — a single cluster behaves as before (serial: 1).
+- name: Ceph | packages on every node
+  hosts: "{{ 'evi_nodes' if tulpar.components.ceph.enabled else 'none' }}"
+  gather_facts: false
+  tags: [ceph]
+  tasks:
+    - name: Ceph | install
+      ansible.builtin.include_role: {name: ceph, tasks_from: install}
+
+- name: Ceph | initialise cluster configuration (on every cluster head)
+  hosts: "{{ (tulpar | tulpar_cluster_hosts | join(',')) if tulpar.components.ceph.enabled else 'none' }}"
+  gather_facts: false
+  tags: [ceph]
+  tasks:
+    - name: Ceph | init
+      ansible.builtin.include_role: {name: ceph, tasks_from: init}
+
+- name: Ceph | monitors and managers (round by round, one host per cluster)
+  hosts: "{{ ((tulpar | tulpar_cluster_hosts('ceph_mon') | join(',')) or 'none') if tulpar.components.ceph.enabled else 'none' }}"
+  gather_facts: false
+  any_errors_fatal: true
+  tags: [ceph]
+  tasks:
+    - name: Ceph | position among the MON/MGR hosts of the cluster
+      ansible.builtin.set_fact:
+        ceph_mon_position: "{{ tulpar | tulpar_cluster_position(inventory_hostname, 'ceph_mon') }}"
+
+    - name: Ceph | mon/mgr
+      ansible.builtin.include_role: {name: ceph, tasks_from: mon}
+      loop: "{{ range(tulpar | tulpar_cluster_rounds('ceph_mon')) | list }}"
+      loop_control:
+        loop_var: ceph_round
+      when: ceph_mon_position | int == ceph_round
+
+- name: Ceph | OSDs (round by round, one node per cluster)
+  hosts: "{{ 'evi_nodes' if tulpar.components.ceph.enabled else 'none' }}"
+  gather_facts: false
+  any_errors_fatal: true
+  tags: [ceph]
+  tasks:
+    - name: Ceph | position of the node in its cluster
+      ansible.builtin.set_fact:
+        ceph_osd_position: "{{ tulpar | tulpar_cluster_position(inventory_hostname) }}"
+
+    - name: Ceph | osd
+      ansible.builtin.include_role: {name: ceph, tasks_from: osd}
+      loop: "{{ range(tulpar | tulpar_cluster_rounds) | list }}"
+      loop_control:
+        loop_var: ceph_round
+      when: ceph_osd_position | int == ceph_round
+
+- name: Ceph | metadata servers
+  hosts: >-
+    {{ ((tulpar | tulpar_cluster_hosts('ceph_mds') | join(',')) or 'none')
+       if (tulpar.components.ceph.enabled and tulpar.components.ceph.cephfs.enabled) else 'none' }}
+  gather_facts: false
+  tags: [ceph]
+  tasks:
+    - name: Ceph | mds
+      ansible.builtin.include_role: {name: ceph, tasks_from: mds}
+
+- name: Ceph | CRUSH layout, rules, pools, storages, CephFS (on every cluster head)
+  hosts: "{{ (tulpar | tulpar_cluster_hosts | join(',')) if tulpar.components.ceph.enabled else 'none' }}"
+  gather_facts: false
+  tags: [ceph]
+  tasks:
+    - name: Ceph | pools
+      ansible.builtin.include_role: {name: ceph, tasks_from: pools}

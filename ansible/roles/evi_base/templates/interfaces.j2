@@ -1,0 +1,59 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+# Managed by Tulpar — generated from the site seed.
+# Previous version: /etc/network/interfaces.tulpar-bak
+{% set mgmt = tulpar.network.management %}
+{% set mtu = (evi_base_net_bond.mtu if evi_base_net_bond and evi_base_net_bond.mtu is defined else mgmt.mtu) %}
+auto lo
+iface lo inet loopback
+
+{% for nic in evi_base_net.physical | map(attribute='name') %}
+iface {{ nic }} inet manual
+{% if mtu | int != 1500 and ((evi_base_net_bond and nic in evi_base_net_bond.slaves) or nic == evi_base_net_uplink) %}
+	mtu {{ mtu }}
+{% endif %}
+
+{% endfor %}
+{% if evi_base_net_bond %}
+auto bond0
+iface bond0 inet manual
+	bond-slaves {{ evi_base_net_bond.slaves | join(' ') }}
+	bond-miimon 100
+	bond-mode {{ evi_base_net_bond.mode | default('802.3ad') }}
+	bond-xmit-hash-policy {{ evi_base_net_bond.hash_policy | default('layer2+3') }}
+{% if mtu | int != 1500 %}
+	mtu {{ mtu }}
+{% endif %}
+
+{% endif %}
+auto vmbr0
+iface vmbr0 inet {{ 'manual' if mgmt.vlan else 'static' }}
+{% if not mgmt.vlan %}
+	address {{ node.ip }}/{{ mgmt.prefix }}
+	gateway {{ mgmt.gateway }}
+{% endif %}
+	bridge-ports {{ 'bond0' if evi_base_net_bond else evi_base_net_uplink }}
+	bridge-stp off
+	bridge-fd 0
+	bridge-vlan-aware yes
+	bridge-vids 2-4094
+{% if mtu | int != 1500 %}
+	mtu {{ mtu }}
+{% endif %}
+
+{% if mgmt.vlan %}
+auto vmbr0.{{ mgmt.vlan }}
+iface vmbr0.{{ mgmt.vlan }} inet static
+	address {{ node.ip }}/{{ mgmt.prefix }}
+	gateway {{ mgmt.gateway }}
+
+{% endif %}
+{% for v in evi_base_net_vlan_ifaces %}
+auto vmbr0.{{ v.vlan }}
+iface vmbr0.{{ v.vlan }} inet static
+	address {{ v.ip }}/{{ v.prefix }}
+{% if v.mtu | int != 1500 %}
+	mtu {{ v.mtu }}
+{% endif %}
+
+{% endfor %}
+source /etc/network/interfaces.d/*

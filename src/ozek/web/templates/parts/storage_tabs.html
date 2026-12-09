@@ -1,0 +1,9 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{# The tabs of a storage (docs/STAGE18.md §3): Сводка, Содержимое, ВМ, Мониторинг (its fill on the node), Права.
+   Needs: scluster, snode, ssid, tab. -#}
+{% set sbase = "/storages/" ~ scluster ~ "/" ~ snode ~ "/" ~ ssid %}
+<nav class="tabs objtabs" aria-label="{{ _('Разделы хранилища') }}">
+  {% for t, title, href in [("summary", _("Сводка"), sbase), ("content", _("Содержимое"), sbase ~ "?tab=content"), ("vms", _("ВМ"), sbase ~ "?tab=vms"), ("monitor", _("Мониторинг"), "/monitoring/storage/" ~ ssid ~ "@" ~ snode), ("perms", _("Права"), sbase ~ "?tab=perms")] if t != "monitor" or has_page("monitoring") %}
+  <a href="{{ href|data }}"{% if tab == t %} class="active" aria-current="page"{% endif %}>{{ title }}</a>
+  {% endfor %}
+</nav>

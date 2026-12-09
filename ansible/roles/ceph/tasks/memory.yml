@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# osd_memory_target per host (Ceph profile, docs/STAGE2.md §5, docs/ru/TUNING.md), on the cluster head once all
+# OSDs are up: budget = min(RAM × components.ceph.memory_fraction, RAM − 8 GiB) shared by the OSDs of the host,
+# rounded down to a MiB and clamped to 2…8 GiB; warnings below 4 GiB for SSD/NVMe and 3 GiB for HDD OSDs.
+# RAM (mem_total_kb) and the OSDs of every host come from `ceph osd metadata`; set with
+# `ceph config set osd/host:<node> osd_memory_target <bytes>` (runtime option: running OSDs adopt it). Idempotent.
+- name: OSD memory | OSD metadata and the configuration database
+  ansible.builtin.command: "{{ item }}"
+  loop: [ceph osd metadata -f json, ceph config dump -f json]
+  register: ceph_mem_raw
+  changed_when: false
+
+- name: OSD memory | targets per host
+  ansible.builtin.set_fact:
+    ceph_mem_plan: >-
+      {{ ceph_mem_raw.results[0].stdout | from_json
+         | tulpar_osd_memory_plan(ceph_cl.ceph.memory_fraction | default(0.25), ceph_ls.results[2].stdout | from_json,
+                                  ceph_cl.nodes) }}
+
+- name: OSD memory | profile
+  ansible.builtin.debug:
+    msg: "{{ [ceph_mem_plan.text] + ceph_mem_plan.warnings }}"
+
+- name: OSD memory | osd_memory_target per host
+  ansible.builtin.command:
+    argv: [ceph, config, set, "osd/host:{{ item.host }}", osd_memory_target, "{{ item.value }}"]
+  loop: "{{ ceph_mem_plan | tulpar_osd_memory_changes(ceph_mem_raw.results[1].stdout | from_json) }}"
+  loop_control: {label: "{{ item.host }}: {{ item.have | default('—', true) }} -> {{ item.value }}"}
+  changed_when: true

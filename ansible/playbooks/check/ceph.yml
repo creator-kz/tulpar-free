@@ -1,0 +1,195 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Read-only health/acceptance checks: Ceph (IDs CEPH-NN). Functional test only with tulpar_check_functional.
+# One Ceph cluster per PVE cluster: checked on the head of every cluster against that cluster's placement and the
+# pools of the Ceph profile (tulpar_ceph_profile: pools by device class). CEPH-11 (osd_memory_target per host) runs on
+# the heads, CEPH-12 (DB/WAL of HDD OSDs on SSD/NVMe) on every node that may carry OSDs.
+- name: Checks | Ceph cluster
+  hosts: "{{ (tulpar | tulpar_cluster_hosts | join(',')) if tulpar.components.cluster.enabled else 'evi_controller' }}"
+  gather_facts: false
+  tags: [check, ceph]
+  vars:
+    chk_ceph_cl: "{{ tulpar | tulpar_cluster_of(inventory_hostname) }}"
+    chk_ceph: "{{ chk_ceph_cl.ceph }}"
+  tasks:
+    - name: Checks | Ceph  # noqa: ignore-errors
+      ignore_errors: true
+      block:
+        - name: Checks | ceph status
+          ansible.builtin.command: ceph status -f json
+          register: chk_ceph_st
+          changed_when: false
+          check_mode: false
+
+        - name: Checks | parsed status
+          ansible.builtin.set_fact:
+            chk_ceph_s: "{{ chk_ceph_st.stdout | from_json }}"
+
+        - name: Checks | pools, CRUSH rules and tree, OSD metadata, configuration database
+          ansible.builtin.command: "{{ item }}"
+          loop:
+            - ceph osd pool ls detail -f json
+            - ceph osd crush rule dump -f json
+            - ceph osd tree -f json
+            - ceph osd metadata -f json
+            - ceph config dump -f json
+          register: chk_ceph_raw
+          changed_when: false
+          check_mode: false
+
+        - name: Checks | Ceph profile of this cluster (pools by device class)
+          ansible.builtin.set_fact:
+            chk_ceph_eff: >-
+              {{ chk_ceph | tulpar_ceph_profile(chk_ceph_raw.results[2].stdout | from_json,
+                                                 chk_ceph_raw.results[0].stdout | from_json,
+                                                 chk_ceph_raw.results[1].stdout | from_json) }}
+
+        - name: CHECK CEPH-01 | Состояние кластера HEALTH_OK
+          ansible.builtin.assert:
+            that:
+              - chk_ceph_s.health.status == 'HEALTH_OK'
+            success_msg: "{{ chk_ceph_s.health.status }}"
+            fail_msg: "{{ chk_ceph_s.health.status }}: {{ chk_ceph_s.health.checks | default({}) | dict2items | map(attribute='key') | join(', ') }}"
+
+        - name: CHECK CEPH-02 | Все мониторы из seed в кворуме
+          ansible.builtin.assert:
+            that:
+              - chk_ceph.mons | difference(chk_ceph_s.quorum_names) | length == 0
+            success_msg: "кворум: {{ chk_ceph_s.quorum_names | join(', ') }}"
+            fail_msg: "вне кворума: {{ chk_ceph.mons | difference(chk_ceph_s.quorum_names) | join(', ') }}"
+
+        - name: CHECK CEPH-03 | Менеджер активен
+          ansible.builtin.assert:
+            that:
+              - chk_ceph_s.mgrmap.available | default(false)
+            success_msg: "mgr доступен, standby: {{ chk_ceph_s.mgrmap.num_standbys | default(0) }}"
+            fail_msg: "mgr недоступен"
+
+        - name: CHECK CEPH-04 | Все OSD в состоянии up и in
+          ansible.builtin.assert:
+            that:
+              - chk_ceph_s.osdmap.num_osds | int > 0
+              - chk_ceph_s.osdmap.num_up_osds == chk_ceph_s.osdmap.num_osds
+              - chk_ceph_s.osdmap.num_in_osds == chk_ceph_s.osdmap.num_osds
+            success_msg: "OSD: {{ chk_ceph_s.osdmap.num_osds }} (up {{ chk_ceph_s.osdmap.num_up_osds }}, in {{ chk_ceph_s.osdmap.num_in_osds }})"
+            fail_msg: "OSD: {{ chk_ceph_s.osdmap.num_osds }}, up {{ chk_ceph_s.osdmap.num_up_osds }}, in {{ chk_ceph_s.osdmap.num_in_osds }}"
+
+        - name: CHECK CEPH-05 | Все PG в состоянии active+clean
+          ansible.builtin.assert:
+            that: >-
+              chk_ceph_s.pgmap.pgs_by_state | rejectattr('state_name', 'equalto', 'active+clean') | list | length == 0
+            success_msg: "PG: {{ chk_ceph_s.pgmap.num_pgs }} active+clean"
+            fail_msg: "{{ chk_ceph_s.pgmap.pgs_by_state | map(attribute='state_name') | join(', ') }}"
+
+        - name: CHECK CEPH-06 | Пулы созданы с заданной репликацией
+          ansible.builtin.assert:
+            that:
+              - chk_ceph_eff.pools | tulpar_pool_mismatch(chk_ceph_raw.results[0].stdout | from_json) | length == 0
+            success_msg: "пулы: {{ chk_ceph_eff.pools | map(attribute='name') | join(', ') }}"
+            fail_msg: "{{ chk_ceph_eff.pools | tulpar_pool_mismatch(chk_ceph_raw.results[0].stdout | from_json) | join('; ') }}"
+
+        - name: Checks | EVI storages
+          ansible.builtin.command: pvesh get /cluster/resources --type storage --output-format json
+          register: chk_ceph_storage
+          changed_when: false
+          check_mode: false
+
+        - name: CHECK CEPH-07 | Хранилища Ceph активны на всех узлах EVI
+          ansible.builtin.assert:
+            that: >-
+              chk_ceph_storage.stdout | from_json
+              | selectattr('storage', 'in', chk_ceph_eff.pools | map(attribute='storage_id') | list)
+              | rejectattr('status', 'equalto', 'available') | list | length == 0
+            success_msg: "хранилища: {{ chk_ceph_eff.pools | map(attribute='storage_id') | join(', ') }} — available"
+            fail_msg: >-
+              недоступны: {{ chk_ceph_storage.stdout | from_json
+              | selectattr('storage', 'in', chk_ceph_eff.pools | map(attribute='storage_id') | list)
+              | rejectattr('status', 'equalto', 'available') | map(attribute='id') | join(', ') }}
+
+        - name: CHECK CEPH-08 | CephFS активна (MDS up)
+          ansible.builtin.assert:
+            that:
+              - chk_ceph_s.fsmap.up | default(0) | int >= 1
+            success_msg: "MDS up: {{ chk_ceph_s.fsmap.up }}"
+            fail_msg: "нет активного MDS"
+          when: chk_ceph.cephfs.enabled
+
+        - name: CHECK CEPH-10 | Хосты CRUSH размещены по площадкам, пулы используют правило replicated_site
+          ansible.builtin.assert:
+            that:
+              - chk_ceph_site | length == 0
+            success_msg: >-
+              площадки {{ chk_ceph_cl.sites | list | join(', ') }}: хосты на своих местах, пулы
+              {{ chk_ceph_eff | tulpar_ceph_pool_rules | list | join(', ') }} — replicated_site
+            fail_msg: "{{ chk_ceph_site | join('; ') }}"
+          vars:
+            chk_ceph_site: >-
+              {{ chk_ceph_raw.results[2].stdout | from_json
+                 | tulpar_crush_mismatch(chk_ceph_cl.sites, chk_ceph_raw.results[0].stdout | from_json,
+                                         chk_ceph_raw.results[1].stdout | from_json, chk_ceph_eff | tulpar_ceph_pool_rules) }}
+          when: chk_ceph.failure_domain == 'datacenter'
+
+        - name: CHECK CEPH-11 | osd_memory_target каждого узла с OSD соответствует профилю Ceph
+          ansible.builtin.assert:
+            that:
+              - chk_ceph_mem_bad | length == 0
+            success_msg: "{{ chk_ceph_mem.text }}"
+            fail_msg: "{{ chk_ceph_mem_bad | join('; ') }}"
+          vars:
+            chk_ceph_mem: >-
+              {{ chk_ceph_raw.results[3].stdout | from_json
+                 | tulpar_osd_memory_plan(chk_ceph.memory_fraction | default(0.25), chk_ceph_raw.results[2].stdout | from_json,
+                                          chk_ceph_cl.nodes) }}
+            chk_ceph_mem_bad: "{{ chk_ceph_mem | tulpar_osd_memory_mismatch(chk_ceph_raw.results[4].stdout | from_json) }}"
+          when: chk_ceph_mem.hosts | length > 0
+
+        - name: CHECK CEPH-09 | Функциональная проверка RBD (создать, записать, прочитать, удалить)
+          ansible.builtin.shell: >-
+            set -o pipefail; img=tulpar-selftest-$$;
+            rbd create {{ chk_ceph.pools[0].name }}/$img --size 64 &&
+            head -c 4194304 /dev/urandom > /tmp/$img.in &&
+            rbd import --no-progress /tmp/$img.in {{ chk_ceph.pools[0].name }}/$img-data &&
+            rbd export --no-progress {{ chk_ceph.pools[0].name }}/$img-data /tmp/$img.out &&
+            cmp /tmp/$img.in /tmp/$img.out && echo "RBD read/write OK";
+            rc=$?; rbd rm --no-progress {{ chk_ceph.pools[0].name }}/$img >/dev/null 2>&1;
+            rbd rm --no-progress {{ chk_ceph.pools[0].name }}/$img-data >/dev/null 2>&1; rm -f /tmp/$img.in /tmp/$img.out; exit $rc
+          args:
+            executable: /bin/bash
+          changed_when: false
+          when: tulpar_check_functional | default(false) | bool
+
+- name: Checks | Ceph OSDs of every node
+  hosts: "{{ 'evi_nodes' if tulpar.components.ceph.enabled else 'none' }}"
+  gather_facts: false
+  tags: [check, ceph]
+  tasks:
+    - name: Checks | OSDs of the node  # noqa: ignore-errors
+      ignore_errors: true
+      when: node.ceph_osd_devices | default('auto') != 'none'
+      block:
+        - name: Checks | OSD metadata of the cluster and the disks of this node
+          ansible.builtin.command: "{{ item }}"
+          loop:
+            - ceph -c /etc/pve/ceph.conf osd metadata -f json
+            - lsblk -J -b -o NAME,TYPE,ROTA,TRAN,RM,MOUNTPOINT,FSTYPE
+          register: chk_osd_raw
+          changed_when: false
+          check_mode: false
+          failed_when: false
+
+        - name: Checks | DB/WAL of the HDD OSDs of this node
+          ansible.builtin.set_fact:
+            chk_osd_db: >-
+              {{ (chk_osd_raw.results[0].stdout | from_json
+                  | tulpar_ceph_db_check(inventory_hostname, chk_osd_raw.results[1].stdout | from_json, tulpar.components.ceph.osd))
+                 if (chk_osd_raw.results[0].rc == 0 and chk_osd_raw.results[1].rc == 0)
+                 else {'applicable': true, 'ok': false,
+                       'text': 'ceph osd metadata / lsblk: ' ~ (chk_osd_raw.results | map(attribute='stderr') | join(' ') | trim)[:300]} }}
+
+        - name: CHECK CEPH-12 | HDD OSD узла используют DB/WAL на SSD/NVMe, если этого требует профиль Ceph
+          ansible.builtin.assert:
+            that:
+              - chk_osd_db.ok
+            success_msg: "{{ chk_osd_db.text }}"
+            fail_msg: "{{ chk_osd_db.text }}"
+          when: chk_osd_db.applicable

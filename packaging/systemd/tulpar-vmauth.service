@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: BUSL-1.1
+[Unit]
+Description=Tulpar metrics: vmauth (HTTPS, agent and console accounts) in front of the TSDB
+Documentation=file:///usr/share/doc/tulpar/ru/METRICS.md
+After=network-online.target victoria-metrics.service
+Wants=network-online.target
+# written by the Ansible role «metrics» on the TSDB replicas only
+ConditionPathExists=/etc/tulpar-metrics/vmauth.env
+
+[Service]
+Type=simple
+User=_victoria-metrics
+Group=_victoria-metrics
+EnvironmentFile=/etc/tulpar-metrics/vmauth.env
+ExecStart=/usr/bin/vmauth $VMAUTH_ARGS
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+MemoryMax=512M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

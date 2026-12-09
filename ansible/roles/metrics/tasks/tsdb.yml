@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+- name: Metrics | TSDB data directory
+  ansible.builtin.file:
+    path: "{{ metrics_data_dir }}"
+    state: directory
+    owner: "{{ metrics_user }}"
+    group: "{{ metrics_user }}"
+    mode: "0750"
+
+- name: Metrics | configuration directory
+  ansible.builtin.file:
+    path: "{{ metrics_etc }}"
+    state: directory
+    owner: root
+    group: "{{ metrics_user }}"
+    mode: "0750"
+
+- name: Metrics | space for the TSDB (free space and the data already there)
+  ansible.builtin.shell: |
+    set -o pipefail
+    avail=$(df --output=avail -B1 {{ metrics_data_dir | quote }} | tail -1 | tr -d ' ')
+    used=$(du -sb {{ metrics_data_dir | quote }} 2>/dev/null | cut -f1)
+    echo "$avail ${used:-0}"
+  args:
+    executable: /bin/bash
+  register: metrics_r_space
+  changed_when: false
+  check_mode: false
+
+- name: Metrics | the expected volume (nodes × series × interval × retention) fits the disk share, % {{ metrics_max_disk_pct }}
+  ansible.builtin.assert:
+    that:
+      - (tulpar | tulpar_metrics_estimate) <=
+        ((metrics_r_space.stdout.split()[0] | int) + (metrics_r_space.stdout.split()[1] | int))
+        * (metrics_max_disk_pct | int) / 100
+    fail_msg: >-
+      Для хранения метрик нужно около {{ ((tulpar | tulpar_metrics_estimate) / 1073741824) | round(1) }} ГиБ
+      (узлов {{ tulpar.nodes | length }}, интервал {{ metrics_interval_s }} с, хранение {{ metrics_retention_days }} дн.),
+      а в {{ metrics_data_dir }} доступно
+      {{ ((metrics_r_space.stdout.split()[0] | int) / 1073741824) | round(1) }} ГиБ
+      (допустимо {{ metrics_max_disk_pct }} %). Уменьшите metrics.retention_days, увеличьте metrics.interval_s или
+      задайте metrics.data_dir на большем разделе.
+    quiet: true
+
+- name: Metrics | TSDB settings (127.0.0.1 only, retention)
+  ansible.builtin.template:
+    src: tsdb.env.j2
+    dest: "{{ metrics_etc }}/tsdb.env"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Metrics | restart TSDB
+
+- name: Metrics | vmauth certificate
+  ansible.builtin.include_tasks: tls.yml
+
+- name: Metrics | vmauth accounts (agent — write only, console — read only)
+  ansible.builtin.template:
+    src: vmauth.yml.j2
+    dest: "{{ metrics_etc }}/vmauth.yml"
+    owner: root
+    group: "{{ metrics_user }}"
+    mode: "0640"
+  no_log: true   # account passwords
+  notify: Metrics | restart vmauth
+
+- name: Metrics | vmauth settings, HTTPS on {{ metrics_node_ip ~ ':' ~ metrics_vmauth_port }}
+  ansible.builtin.template:
+    src: vmauth.env.j2
+    dest: "{{ metrics_etc }}/vmauth.env"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Metrics | restart vmauth
+
+- name: Metrics | TSDB and vmauth enabled
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop: [victoria-metrics, tulpar-vmauth]
+
+- name: Metrics | apply changed settings now
+  ansible.builtin.meta: flush_handlers
+
+- name: Metrics | TSDB answers on 127.0.0.1
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ metrics_tsdb_port }}/health"
+    return_content: true
+  register: metrics_r_health
+  until: metrics_r_health.status == 200
+  retries: 30
+  delay: 2
+
+- name: Metrics | vmauth answers with TLS and the console account
+  ansible.builtin.uri:
+    url: "https://{{ metrics_node_ip }}:{{ metrics_vmauth_port }}/api/v1/query?query=1"
+    url_username: ozek
+    url_password: "{{ metrics_reader_password }}"
+    force_basic_auth: true
+    ca_path: "{{ metrics_etc }}/ca.pem"
+    validate_certs: true
+  register: metrics_r_vmauth
+  until: metrics_r_vmauth.status == 200
+  retries: 30
+  delay: 2
+  no_log: true   # the account password

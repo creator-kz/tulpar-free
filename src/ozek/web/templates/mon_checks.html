@@ -1,0 +1,17 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Проверки компонентов"), _("История регулярных проверок: каждая полоска — один запуск (зелёный — все проверки пройдены, красный — есть непройденные). Доступность — доля запусков без замечаний за период.")) }}
+{% include "parts/montabs.html" %}
+{{ m.ranges(rng, "/monitoring/checks") }}
+<div class="card">
+{% if rows %}
+<table><tr><th>{{ _("Компонент") }}</th><th>{{ _("Доступность") }}</th><th>{{ _("Запуски (старые → новые)") }}</th><th>{{ _("Последние замечания") }}</th></tr>
+{% for r in rows %}<tr><td><a href="/components/{{ r.comp.name|data }}#checks">{{ r.comp.title }}</a></td><td>{{ r.avail|pct(1) }}</td>
+<td><div class="timeline">{% for h in r.hist %}<span class="{{ ('fail' if h.failed else 'ok')|data }}" title="{{ _('{when}: {passed} из {total}', when=h.ts|ts, passed=h.total - h.failed, total=h.total) }}{% if h.failed_ids %} — {{ h.failed_ids|join(', ') }}{% endif %}"></span>{% endfor %}</div></td>
+<td class="small">{% if r.hist and r.hist[-1].failed_ids %}{% for i in r.hist[-1].failed_ids %}<span class="pill">{{ i }}</span>{% endfor %}{% else %}—{% endif %}</td></tr>{% endfor %}
+</table>
+{% else %}{{ m.empty(_("Нет включённых компонентов.")) }}{% endif %}
+</div>
+{% endblock %}

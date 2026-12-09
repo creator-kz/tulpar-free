@@ -1,0 +1,188 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Runs on the head of every PVE cluster (each cluster has its own /etc/pve/sdn): the cluster's view of
+# components.sdn (tulpar_sdn_for: same zones/VNets/subnets everywhere, node-bound settings of this cluster) and the
+# cluster's SDN fabric (tulpar_fabric_for: components.sdn.fabric_model[<cluster>]); the fabric's EVPN controller,
+# zone, VNets and subnets are in the lists of the model and go through the pve_object steps below.
+- name: SDN | registered DNS plugins
+  ansible.builtin.command: pvesh get /cluster/sdn/dns --output-format json
+  register: sdn_dns_raw
+  changed_when: false
+  check_mode: false  # read-only; needed in check mode as well (deploy --check)
+
+- name: SDN | facts
+  ansible.builtin.set_fact:
+    sdn_dns_ids: "{{ sdn_dns_raw.stdout | from_json | map(attribute='dns') | list }}"
+    sdn_cfg: "{{ tulpar | tulpar_sdn_for(inventory_hostname) }}"
+    sdn_fabric: "{{ tulpar | tulpar_fabric_for(inventory_hostname) }}"
+
+# Joined clusters (docs/STAGE3.md §8): every fabric lists the other clusters' nodes as external WireGuard nodes with
+# the public keys PVE generated in their own cluster. All heads run this play together (linear strategy): the keys
+# each head read are known to every head before it applies. Public keys only.
+- name: SDN | fabric public keys of this cluster (tulpar fabric keys)
+  ansible.builtin.command:
+    argv: [tulpar, fabric, keys, --json]
+  register: sdn_r_keys
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: (sdn_fabric.externals | default([])) | length > 0
+
+# The fabric (docs/STAGE3.md §3) before the EVPN controller that uses it: fabric (loopback prefix) → the other
+# clusters' nodes (external) → nodes (loopback, WireGuard interface or routed interfaces; existing public keys kept)
+# → WireGuard peers → nodes no longer in the model; the local-exit route map. JSON result; no secrets in it (public
+# keys only), so the output stays visible. Check mode passes --dry-run.
+- name: SDN | fabric tulpar of this cluster (tulpar fabric apply)
+  ansible.builtin.command:
+    argv: "{{ [sdn_cli, 'fabric', 'apply', '--spec', '-'] + (['--dry-run'] if ansible_check_mode else []) }}"
+    stdin: "{{ sdn_fabric | tulpar_fabric_spec(sdn_keys_all) | to_json }}"
+  vars:
+    sdn_keys_all: "{{ ansible_play_hosts | tulpar_fabric_keys_merge(hostvars, 'sdn_r_keys') }}"
+  register: sdn_r_fabric
+  changed_when: sdn_r_fabric.stdout is search('"changed":true')
+  failed_when: false
+  check_mode: false
+  when: sdn_fabric | length > 0
+
+# a cluster deployed in this run has its keys only now: the other clusters peer with its new nodes in a second pass
+- name: SDN | fabric public keys after the apply (joined clusters)
+  ansible.builtin.command:
+    argv: [tulpar, fabric, keys, --json]
+  register: sdn_r_keys2
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: (sdn_fabric.externals | default([])) | length > 0
+
+- name: SDN | fabric tulpar with the keys of the other clusters' new nodes (second pass)
+  ansible.builtin.command:
+    argv: "{{ [sdn_cli, 'fabric', 'apply', '--spec', '-'] + (['--dry-run'] if ansible_check_mode else []) }}"
+    stdin: "{{ sdn_fabric | tulpar_fabric_spec(sdn_keys_all2) | to_json }}"
+  vars:
+    sdn_keys_all2: "{{ ansible_play_hosts | tulpar_fabric_keys_merge(hostvars, 'sdn_r_keys2') }}"
+  register: sdn_r_fabric2
+  changed_when: sdn_r_fabric2.stdout is search('"changed":true')
+  failed_when: false
+  check_mode: false
+  when:
+    - (sdn_fabric.externals | default([])) | length > 0
+    - sdn_keys_all2 != (ansible_play_hosts | tulpar_fabric_keys_merge(hostvars, 'sdn_r_keys'))
+
+- name: SDN | fabric result
+  ansible.builtin.assert:
+    that:
+      - sdn_fabric_res.errors | length == 0
+    success_msg: >-
+      фабрика {{ sdn_fabric.id }} ({{ sdn_fabric.protocol }}, кластер {{ sdn_fabric.cluster }}):
+      {{ [('создано: ' ~ (sdn_fabric_res.created | join(', '))) if sdn_fabric_res.created else '',
+          ('обновлено: ' ~ (sdn_fabric_res.updated | join(', '))) if sdn_fabric_res.updated else '',
+          ('удалено: ' ~ (sdn_fabric_res.removed | join(', '))) if sdn_fabric_res.removed else '']
+         | select | join('; ') or 'без изменений' }}
+    fail_msg: "Сетевая фабрика SDN на {{ inventory_hostname }}: {{ sdn_fabric_res.errors | join('; ') }}"
+  vars:
+    sdn_fabric_res: "{{ [sdn_r_fabric, sdn_r_fabric2] | tulpar_fabric_results }}"
+  when: sdn_r_fabric is not skipped
+
+- name: SDN | fabric warnings (keys of the other clusters not known yet)
+  ansible.builtin.debug:
+    msg: "{{ sdn_fabric_res.warnings }}"
+  vars:
+    sdn_fabric_res: "{{ [sdn_r_fabric, sdn_r_fabric2] | tulpar_fabric_results }}"
+  when:
+    - sdn_r_fabric is not skipped
+    - sdn_fabric_res.warnings | length > 0
+
+- name: SDN | external IPAMs
+  pve_object:
+    path: /cluster/sdn/ipams
+    id_key: ipam
+    id: "{{ item.id }}"
+    params: "{{ item | tulpar_sdn_ipam_params(tulpar_secrets | default({})) }}"
+    update_ignore: [type]
+    secret_keys: [token]
+  loop: "{{ sdn_cfg.ipams | rejectattr('type', 'equalto', 'pve') | list }}"
+  loop_control: {label: "{{ item.id }} ({{ item.type }})"}
+  register: sdn_r_ipams
+  no_log: true
+
+- name: SDN | controllers
+  pve_object:
+    path: /cluster/sdn/controllers
+    id_key: controller
+    id: "{{ item.id }}"
+    params: "{{ item | tulpar_sdn_controller_params }}"
+    update_ignore: [type]
+  loop: "{{ sdn_cfg.controllers }}"
+  loop_control: {label: "{{ item.id }} ({{ item.type }})"}
+  register: sdn_r_ctrl
+
+- name: SDN | zones
+  pve_object:
+    path: /cluster/sdn/zones
+    id_key: zone
+    id: "{{ item.id }}"
+    params: "{{ item | tulpar_sdn_zone_params(sdn_dns_ids) }}"
+    update_ignore: [type]
+  loop: "{{ sdn_cfg.zones }}"
+  loop_control: {label: "{{ item.id }} ({{ item.type }})"}
+  register: sdn_r_zones
+
+- name: SDN | vnets
+  pve_object:
+    path: /cluster/sdn/vnets
+    id_key: vnet
+    id: "{{ item.id }}"
+    params: "{{ item | tulpar_sdn_vnet_params }}"
+  loop: "{{ sdn_cfg.vnets }}"
+  loop_control: {label: "{{ item.id }} zone={{ item.zone }} tag={{ item.tag | default('-') }}"}
+  register: sdn_r_vnets
+
+- name: SDN | subnets
+  pve_object:
+    path: "/cluster/sdn/vnets/{{ item.vnet }}/subnets"
+    id_key: subnet
+    id: "{{ item.cidr }}"
+    object_id: "{{ (sdn_cfg.vnets | selectattr('id', 'equalto', item.vnet) | first).zone }}-{{ item.cidr | replace('/', '-') }}"
+    params: "{{ item | tulpar_sdn_subnet_params }}"
+    update_ignore: [type]
+    repeat_keys: [dhcp-range]
+  loop: "{{ sdn_cfg.subnets }}"
+  loop_control: {label: "{{ item.vnet }} {{ item.cidr }}"}
+  register: sdn_r_subnets
+
+- name: SDN | no pending network of a node before the apply (it would go live without the rollback)
+  ansible.builtin.include_tasks: pending_network.yml
+  when:
+    - sdn_apply | bool
+    - (sdn_r_ipams is changed) or (sdn_r_ctrl is changed) or (sdn_r_zones is changed)
+      or (sdn_r_vnets is changed) or (sdn_r_subnets is changed) or (sdn_r_fabric is changed)
+      or (sdn_r_fabric2 is changed)
+      or (sdn_force_apply | default(false) | bool)
+
+- name: SDN | apply pending configuration on all nodes
+  ansible.builtin.command: pvesh set /cluster/sdn
+  when:
+    - sdn_apply | bool
+    - (sdn_r_ipams is changed) or (sdn_r_ctrl is changed) or (sdn_r_zones is changed)
+      or (sdn_r_vnets is changed) or (sdn_r_subnets is changed) or (sdn_r_fabric is changed)
+      or (sdn_r_fabric2 is changed)
+      or (sdn_force_apply | default(false) | bool)
+  changed_when: true
+  register: sdn_applied
+
+- name: SDN | wait for the reload the apply started  # noqa: no-handler
+  ansible.builtin.include_tasks: wait_apply.yml
+  vars:
+    sdn_apply_stdout: "{{ sdn_applied.stdout }}"
+  when: sdn_applied is changed
+
+- name: SDN | verify VNet bridges exist on this node  # noqa: no-handler
+  ansible.builtin.command: "ip -br link show {{ item.id }}"
+  loop: "{{ sdn_cfg | tulpar_sdn_node_vnets(inventory_hostname) }}"
+  loop_control: {label: "{{ item.id }}"}
+  register: sdn_link
+  until: sdn_link.rc == 0
+  retries: 20
+  delay: 3
+  changed_when: false
+  when: sdn_applied is changed

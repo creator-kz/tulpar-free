@@ -1,0 +1,14 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% import "parts/fw_macros.html" as fw with context %}
+{% block content %}
+{{ m.header(title, comment or _("Набор правил, который включается в правила кластера, узла или ВМ одной строкой «группа»."), help) }}
+{% include "parts/cm_tabs.html" %}
+<p class="small"><a href="{{ base|data }}/firewall#groups">{{ _("← Все группы кластера {cluster}", cluster=cluster) }}</a></p>
+{% if group == platform_group %}<div class="msg info">{{ _("Группа платформы: пропускает к узлам их собственные сети, консоль и шлюзы VDI. Её пересоздаёт кнопка «Группа платформы» на странице межсетевого экрана; правила можно дополнять.") }}</div>{% endif %}
+<div class="card"><h2>{{ _("Правила группы") }}</h2>
+  {{ fw.rules_table(rules, rules_base, csrf, base ~ "/firewall/groups/" ~ group, edit_rule.pos if edit_rule else None) }}
+  {% if can("network.manage", cluster) %}{{ fw.rule_form(edit_rule, rules_base, csrf, "group", group_names, macros, refs, actions, log_levels, base ~ "/firewall/groups/" ~ group) }}{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,15 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+# Managed by Tulpar (sdn): reverse-path filter exemption for the SDN fabric
+# SDN fabric "tulpar", zone {{ sdn_rpf_zone }}: this node is one of several exit nodes (docs/ru/FABRIC.md, section 5).
+# The reply to a VM can come back from the data-centre network through another exit node and arrive here over the
+# L3 VNI bridge vrfbr_{{ sdn_rpf_zone }} with an outside source address. The reverse-path filter would drop it:
+# pve-firewall.conf sets net.ipv4.conf.all.rp_filter = 2, and the stricter of "all" and an interface's own value
+# applies. Here "all" returns to the kernel default 0; every interface keeps its own loose filter
+# (systemd 50-default.conf: net.ipv4.conf.*.rp_filter = 2), and only the L3 VNI bridge is exempt.
+# This file's name sorts after pve-firewall.conf on purpose: sysctl.d files are applied in name order.
+net.ipv4.conf.all.rp_filter = 0
+-net.ipv4.conf.vrfbr_{{ sdn_rpf_zone }}.rp_filter = 0
+{% for t in sdn_rpf_tenants | default([]) %}
+# the IPAM's tenant {{ t }}: its own VRF and L3 VNI bridge, the same exit nodes
+-net.ipv4.conf.vrfbr_{{ t }}.rp_filter = 0
+{% endfor %}

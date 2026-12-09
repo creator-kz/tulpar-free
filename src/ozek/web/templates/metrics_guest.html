@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<p class="small">{{ _('<a href="/metrics">← Метрики</a> ·') }} <a href="/guests/{{ cluster|data }}/{{ vmid|data }}">{{ _("Виртуальная машина в разделе «Виртуализация»") }}</a>{% if node_name %} · <a href="/metrics/nodes/{{ cluster|data }}/{{ node_name|data }}">{{ _("метрики узла {node_name}", node_name=node_name) }}</a>{% endif %}</p>
+{{ m.header(_("Метрики {kind}{name}", kind=(_("контейнера ") if kind == "lxc" else _("ВМ ")), name=(name or vmid)), _("Кластер {cluster}{node_name}. Данные EVI раз в 10 секунд.", cluster=cluster, node_name=(_(", узел {node_name}", node_name=node_name) if node_name else "")), actions="guest:" ~ cluster ~ "/" ~ vmid) }}
+{% with tab="monitor" %}{% include "parts/guest_tabs.html" %}{% endwith %}
+{{ m.ranges(rng, base) }}
+{% if error %}<div class="msg warn">{{ _("Запрос не выполнен: {error}", error=error) }}</div>{% endif %}
+{% if no_data %}<div class="msg warn">{{ _("За выбранный период метрик этой ВМ нет (остановлена или ещё не запускалась).") }}</div>{% endif %}
+{% include "parts/metrics_groups.html" %}
+{% endblock %}

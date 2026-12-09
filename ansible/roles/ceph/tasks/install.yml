@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+- name: Ceph | repository (online)
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/ceph.sources
+    mode: "0644"
+    content: |
+      # Managed by Tulpar
+      Types: deb
+      URIs: {{ ceph_repo_host }}/debian/ceph-{{ tulpar.components.ceph.version }}
+      Suites: trixie
+      Components: {{ 'enterprise' if tulpar.site.repository == 'enterprise' else ('test' if tulpar.site.repository == 'test' else 'no-subscription') }}
+      Signed-By: /usr/share/keyrings/proxmox-archive-keyring.gpg
+  vars:
+    # the enterprise repository lives on the enterprise server (https, the subscription's credentials); Proxmox's
+    # download server has no certificate of its name — http, the indexes signed by the release key
+    ceph_repo_host: "{{ 'https://enterprise.proxmox.com' if tulpar.site.repository == 'enterprise' else 'http://download.proxmox.com' }}"
+  when: tulpar.site.mode == 'online'
+  register: ceph_repo
+
+- name: Ceph | packages
+  ansible.builtin.apt:
+    name: "{{ ceph_packages }}"
+    state: present
+    install_recommends: false
+    update_cache: "{{ ceph_repo is changed or tulpar.site.mode == 'offline' }}"
+  environment:
+    DEBIAN_FRONTEND: noninteractive

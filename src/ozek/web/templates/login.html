@@ -1,0 +1,56 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+<!doctype html>
+<html lang="{{ lang|data }}" data-theme="{{ theme|data }}" data-look="{{ (theme if theme != 'auto' else 'volume')|data }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ _("Вход") }} — Tulpar VE</title>
+<script src="/ui/look.js"></script>
+<link rel="stylesheet" href="/ui/fonts.css">
+<link rel="stylesheet" href="/ui/ui.css">
+<link rel="stylesheet" href="/ui/themes.css">
+<script src="/ui/motion.js" defer></script>
+<link rel="icon" href="/favicon.ico" type="image/svg+xml">
+</head>
+<body class="loginpage">
+{# 1.21.0 (docs/STAGE21.md §3): the scene of the look — the logo drawn by lines, the platform with the racks, the dawn
+   over the steppe; «как в системе» brings two and the stylesheet shows the system's one #}
+<div class="login-grid">
+<section class="login-hero">
+<div class="login-scene">{{ draw.login_scene(theme) }}</div>
+<div class="login-brand"><span class="word">Tulpar <span class="ve">VE</span></span><span class="sub">{{ _("Консоль управления") }}</span></div>
+</section>
+<section class="login-side">
+<form method="post" action="/login" class="card login" autocomplete="on">
+  <h1>{{ _("Вход") }}</h1>
+  {% if tfa %}
+  <p class="muted">{{ _("Для учётной записи <b>{user}</b> включена двухфакторная аутентификация. Введите код из приложения-аутентификатора или ключ восстановления.", user=tfa_user) }}</p>
+  {% if error %}<div class="msg err" role="alert">{{ error|t }}</div>{% endif %}
+  <input type="hidden" name="next" value="{{ next|data }}">
+  <input type="hidden" name="_csrf" value="{{ login_csrf|data }}">
+  <input type="hidden" name="tfa" value="{{ tfa|data }}">
+  <label for="o">{{ _("Код подтверждения") }}</label>
+  <input id="o" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="64" required autofocus>
+  <button type="submit" class="primary wide">{{ _("Подтвердить") }}</button>
+  <p class="small"><a href="/login">{{ _("Войти под другой учётной записью") }}</a></p>
+  {% else %}
+  <p class="muted">{% if realms|length > 1 %}{{ _("Администрирование, мониторинг и отчётность платформы. Вход — локальной учётной записью EVI или учётной записью каталога организации; права определяют роли, назначенные администратором платформы.") }}{% else %}{{ _("Администрирование, мониторинг и отчётность платформы. Вход — учётной записью EVI; права определяют роли, назначенные администратором платформы.") }}{% endif %}</p>
+  {% if error %}<div class="msg err" role="alert">{{ error|t }}</div>{% endif %}
+  <input type="hidden" name="next" value="{{ next|data }}">
+  <input type="hidden" name="_csrf" value="{{ login_csrf|data }}">
+  <label for="u">{{ _("Пользователь") }}</label>
+  <input id="u" name="username" type="text" value="{{ username|data }}" autocomplete="username" required autofocus>
+  <label for="p">{{ _("Пароль") }}</label>
+  <input id="p" name="password" type="password" autocomplete="current-password" required>
+  {% if realms|length > 1 %}<label for="r">{{ _("Каталог") }}</label>
+  <select id="r" name="realm">
+    {% for value, label in realms %}<option value="{{ value|data }}"{% if realm == value %} selected{% endif %}>{{ label|t }}</option>{% endfor %}
+  </select>{% endif %}
+  <button type="submit" class="primary wide">{{ _("Войти") }}</button>
+  {% endif %}
+</form>
+<nav class="login-langs" aria-label="{{ _('Язык') }}">{% for code in LANGS %}{% if code == lang %}<b lang="{{ code|data }}" aria-current="true">{{ LANG_NAMES[code] }}</b>{% else %}<a lang="{{ code|data }}" hreflang="{{ code|data }}" href="/login?lang={{ code|data }}{% if next and next != '/' %}&amp;next={{ next|urlencode|data }}{% endif %}">{{ LANG_NAMES[code] }}</a>{% endif %}{% endfor %}</nav>
+</section>
+</div>
+</body>
+</html>

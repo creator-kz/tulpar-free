@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+- name: "LXC | template present on the target node [{{ guest_node }}]"
+  ansible.builtin.stat:
+    path: "/var/lib/vz/template/cache/{{ guest_lxc_template_name }}"
+  delegate_to: "{{ guest_node }}"
+  register: guest_tpl
+
+- name: "LXC | download template (online) [{{ guest_spec.name }}]"
+  when: not guest_tpl.stat.exists
+  delegate_to: "{{ guest_node }}"
+  block:
+    - name: "LXC | offline site without template"
+      ansible.builtin.fail:
+        msg: "Шаблон {{ guest_lxc_template_name }} отсутствует, а площадка в режиме offline (пакет tulpar-templates не установлен?)"
+      when: tulpar.site.mode == 'offline'
+    - name: "LXC | update template index"
+      ansible.builtin.command: pveam update
+      changed_when: false
+    - name: "LXC | download template"
+      ansible.builtin.command: "pveam download local {{ guest_lxc_template_name }}"
+      changed_when: true
+
+- name: "LXC | build create arguments [{{ guest_spec.name }}]"
+  ansible.builtin.set_fact:
+    guest_lxc_args: >-
+      {{ ['pct', 'create', guest_spec.vmid | string, 'local:vztmpl/' ~ guest_lxc_template_name,
+          '--hostname', guest_spec.name,
+          '--cores', guest_spec.cores | string, '--memory', guest_spec.memory_mb | string,
+          '--swap', guest_spec.swap_mb | string,
+          '--rootfs', guest_storage ~ ':' ~ guest_spec.disk_gb,
+          '--net0', 'name=eth0,bridge=' ~ guest_spec.bridge ~ ',ip=' ~ guest_spec.ip ~ '/' ~ guest_spec.prefix
+                    ~ ',gw=' ~ guest_spec.gateway ~ ((',tag=' ~ guest_spec.vlan) if guest_spec.vlan else ''),
+          '--nameserver', guest_spec.nameservers | join(' '),
+          '--searchdomain', guest_spec.searchdomain,
+          '--unprivileged', '0' if guest_spec.privileged else '1',
+          '--ssh-public-keys', guest_ssh_pubkey_file,
+          '--onboot', '1' if guest_spec.onboot else '0',
+          '--tags', guest_spec.tags | join(';'),
+          '--description', 'Managed by Tulpar (' ~ guest_spec.component ~ '). Do not edit by hand.',
+          '--timezone', tulpar.site.timezone]
+         + (['--features', guest_spec.features | join(',')] if guest_spec.features | length > 0 else [])
+         + (guest_spec.extra_mounts | tulpar_lxc_mounts(guest_storage_auto.lxc))
+         + (['--mp9', guest_offline_repo ~ '/' ~ tulpar.site.arch ~ ',mp=/srv/tulpar-repo,ro=1']
+            if tulpar.site.mode == 'offline' else []) }}
+
+- name: "LXC | create [{{ guest_spec.name }}]"
+  ansible.builtin.command:
+    argv: "{{ guest_lxc_args }}"
+  delegate_to: "{{ guest_node }}"
+  changed_when: true

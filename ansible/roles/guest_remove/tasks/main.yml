@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# guest_remove: stop (disable) or destroy (purge) Tulpar guests.
+#   guest_list: guest specs (same as the guest role)
+#   tulpar_remove_mode: disable (default) | purge
+- name: Guest remove | nothing to do
+  ansible.builtin.meta: end_role
+  when: guest_list | default([]) | length == 0
+
+- name: Guest remove | read cluster resources and HA state
+  ansible.builtin.command: "{{ item }}"
+  loop:
+    - pvesh get /cluster/resources --type vm --output-format json
+    - pvesh get /cluster/ha/resources --output-format json
+  register: guest_remove_raw
+  changed_when: false
+
+- name: Guest remove | index guests
+  ansible.builtin.set_fact:
+    guest_remove_existing: "{{ dict(guest_remove_raw.results[0].stdout | from_json | map(attribute='vmid') | map('string')
+                               | zip(guest_remove_raw.results[0].stdout | from_json)) }}"
+    guest_remove_ha: "{{ guest_remove_raw.results[1].stdout | from_json | map(attribute='sid') | list }}"
+    guest_remove_mode: "{{ tulpar_remove_mode | default('disable') }}"
+
+- name: Guest remove | validate mode
+  ansible.builtin.assert:
+    that:
+      - guest_remove_mode in ['disable', 'purge']
+    fail_msg: "tulpar_remove_mode должен быть disable или purge"
+    quiet: true
+
+- name: Guest remove | each guest
+  ansible.builtin.include_tasks: one.yml
+  loop: "{{ guest_list }}"
+  loop_control:
+    loop_var: guest_spec
+    label: "{{ guest_spec.kind }} {{ guest_spec.vmid }} {{ guest_spec.name }} ({{ guest_remove_mode }})"

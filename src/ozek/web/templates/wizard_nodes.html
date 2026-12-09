@@ -1,0 +1,80 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% import "macros.html" as m %}
+{% import "wizard_macros.html" as w %}
+<form method="post" action="/wizard/step/3" class="card" novalidate>
+  {{ m.csrf_field(csrf) }}{{ w.default_next() }}
+  {% if probe %}
+  <fieldset>
+    <legend>{{ _("Подтвердите ключ узла {ip}", ip=probe.ip) }}</legend>
+    <p>{{ _("Подключение выполнено") }}{% if probe.hostname %}{{ _(": узел <b>{hostname}</b>", hostname=probe.hostname) }}{% endif %}{{ _(". Ключ контроллера добавлен узлу. Прежде чем доверять узлу, сверьте отпечаток его ключа SSH с консолью сервера.") }}</p>
+    <table class="kv small">
+      <tr><th>{{ _("Отпечаток ключа SSH") }}</th><td class="mono">{{ probe.fingerprint or "—" }}</td></tr>
+      <tr><th>{{ _("Имя / полное имя") }}</th><td>{{ probe.hostname or "—" }} / {{ probe.fqdn or "—" }}</td></tr>
+      <tr><th>EVI</th><td>{{ probe.pveversion|evi_version }}</td></tr>
+      <tr><th>{{ _("Архитектура") }}</th><td>{{ probe.arch or "—" }}</td></tr>
+      <tr><th>{{ _("MAC-адреса") }}</th><td class="mono">{{ probe.macs|join(", ") or "—" }}</td></tr>
+      <tr><th>{{ _("Серийный номер") }}</th><td>{{ probe.serial or "—" }}</td></tr>
+    </table>
+    {% if probe.in_cluster %}<div class="msg warn">{{ _("Узел уже входит в кластер — убедитесь, что это нужный сервер.") }}</div>{% endif %}
+    {% if probe.pveversion in ("", "none") %}<div class="msg warn">{{ _("На узле не найдена система EVI — установите её с ISO Tulpar до развёртывания.") }}</div>{% endif %}
+    <p class="small muted">{{ _("«Заполнить строку» подставит имя, MAC-адреса и серийный номер в пустые поля строки с адресом {ip}. «Отклонить» удалит запомненный ключ узла.", ip=probe.ip) }}</p>
+    <div class="actions"><button type="submit" class="primary" name="probe_accept" value="1">{{ _("Отпечаток совпадает — заполнить строку") }}</button>
+      <button type="submit" class="danger" name="probe_reject" value="1">{{ _("Отклонить") }}</button></div>
+  </fieldset>
+  {% endif %}
+
+  {{ w.errsummary(has_errors) }}
+  {% if errors.nodes %}<div class="msg err" role="alert">{{ errors.nodes }}</div>{% endif %}
+  {% if errors.controller %}<div class="msg err" role="alert">{{ errors.controller }}</div>{% endif %}
+  <p class="small muted">{{ _('Сеть управления: <span class="mono">{net}</span>', net=net or _("не задана")) }}{% if block %}{{ _(', служебный блок <span class="mono">{value}–{value2}</span>', value=block[0], value2=block[1]) }}{% endif %}{{ _(". Консоль работает на узле <b>{name}</b>", name=this.name) }}{% if this.ip %} (<span class="mono">{{ this.ip }}</span>){% endif %}.</p>
+  {% if not this_listed %}<div class="msg warn">{{ _("Узла {name}", name=this.name) }}{% if this.ip %} ({{ this.ip }}){% endif %}{{ _(", на котором работает консоль, нет в таблице. Развёртывание выполняется с него как с контроллера — добавьте его, если он входит в кластер.") }}</div>{% endif %}
+
+  <div class="tablewrap">
+  <table>
+    <tr><th>{{ _("Имя") }}</th><th>{{ _("Адрес IPv4") }}</th><th>{{ _("MAC-адреса") }}</th><th>{{ _("Серийный номер") }}</th><th>{{ _("Контроллер") }}</th><th>{{ _("Действия") }}</th></tr>
+    {% for r in rows %}
+    {% set p = "n" ~ r.i ~ "_" %}
+    <tr>
+      <td><input type="hidden" name="row" value="{{ r.i|data }}"><input type="hidden" name="{{ p|data }}orig" value="{{ r.orig|data }}">
+        {{ w.cell(p ~ "name", r.name, errors.get(p ~ "name"), _("Имя узла, строка {i}", i=(r.i + 1)), "evi01") }}</td>
+      <td>{{ w.cell(p ~ "ip", r.ip, errors.get(p ~ "ip"), _("Адрес узла, строка {i}", i=(r.i + 1)), "10.10.0.11") }}</td>
+      <td>{{ w.cell(p ~ "mac", r.mac, errors.get(p ~ "mac"), _("MAC-адреса, строка {i}", i=(r.i + 1)), _("необязательно")) }}</td>
+      <td>{{ w.cell(p ~ "serial", r.serial, errors.get(p ~ "serial"), _("Серийный номер, строка {i}", i=(r.i + 1)), _("необязательно")) }}</td>
+      <td><label class="inline-chk"><input type="radio" name="controller" value="{{ r.i|data }}"{% if controller == r.i|string %} checked{% endif %} aria-label="{{ _('Контроллер: строка {i}', i=r.i + 1) }}"> {{ _("контроллер") }}</label></td>
+      <td>
+        {% if r.this %}{{ _('<span class="pill">этот узел</span>') }}
+        {% else %}<button type="submit" name="probe" value="{{ r.i|data }}" title="{{ _('Войти на узел по SSH с паролем root (поле ниже), добавить ключ контроллера и считать имя, MAC и серийный номер') }}">{{ _("Подключить по паролю root") }}</button>{% endif %}
+        <button type="submit" class="danger" name="del_row" value="{{ r.i|data }}" title="{{ _('Удалить строку {i}', i=r.i + 1) }}" aria-label="{{ _('Удалить строку {i}', i=r.i + 1) }}">✕</button>
+        {% if r.hostkey %}<div class="small muted mono" title="{{ _('Подтверждённый отпечаток ключа SSH узла') }}">{{ _("ключ: {hostkey}", hostkey=r.hostkey) }}</div>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  </div>
+  <div class="actions"><button type="submit" name="add_row" value="1"{% if rows|length >= max_nodes %} disabled{% endif %}>{{ _("+ Добавить узел") }}</button></div>
+  <dl class="ref small">
+  {% for t, h in hints %}<dt>{{ t }}</dt><dd class="muted">{{ h }}</dd>{% endfor %}
+  </dl>
+
+  <fieldset>
+    <legend>{{ _("Подключение по паролю root") }}</legend>
+    <p class="small muted">{{ _("Для узлов, кроме этого: введите пароль root узла и нажмите «Подключить по паролю root» в его строке. Мастер один раз войдёт на узел по SSH, добавит ключ контроллера и покажет отпечаток ключа узла для проверки. Пароль нигде не сохраняется.") }}</p>
+    {% if errors.probe %}<div class="msg err" role="alert">{{ errors.probe }}</div>{% endif %}
+    {% if probe_notice %}<div class="msg info" role="status">{{ probe_notice }}</div>{% endif %}
+    <div class="formgrid">
+      <div class="field">
+        <label for="w_probe_password">{{ _("Пароль root узла") }}</label>
+        <input id="w_probe_password" type="password" name="probe_password" value="" autocomplete="new-password" aria-describedby="w_probe_password_h">
+        <div class="hint" id="w_probe_password_h">{{ _("Нужен только для подключения; после него вход выполняется по ключу контроллера.") }}</div>
+        {% if errors.probe_password %}<div class="err" role="alert">{{ errors.probe_password }}</div>{% endif %}
+      </div>
+      <div class="field">
+        <label for="w_probe_fingerprint">{{ _("Отпечаток ключа узла") }}</label>
+        <input id="w_probe_fingerprint" type="text" name="probe_fingerprint" value="{{ probe_fp or '' }}" placeholder="SHA256:…" autocomplete="off" aria-describedby="w_probe_fingerprint_h">
+        <div class="hint" id="w_probe_fingerprint_h">{{ _("Пустое поле: первое нажатие «Подключить по паролю root» читает отпечаток по сети и показывает его здесь, пароль не отправляется. Сверьте его со строкой «SSH ED25519» на экране узла и нажмите ещё раз. При несовпадении подключение прерывается — пароль не уходит чужому серверу.") }}</div>
+        {% if errors.probe_fingerprint %}<div class="err" role="alert">{{ errors.probe_fingerprint }}</div>{% endif %}
+      </div>
+    </div>
+  </fieldset>
+  {{ w.nav(3) }}
+</form>

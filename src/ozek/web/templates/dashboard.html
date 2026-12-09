@@ -1,0 +1,32 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Обзор платформы"), _("Сводное состояние площадки: узлы, хранилища, компоненты, оповещения и последние события. Блок обновляется автоматически каждые 30 секунд."),
+   _("Цвет индикатора: зелёный — норма, жёлтый — есть замечания (предупреждения, непройденные проверки), красный — авария (узел не в сети, нет кворума, критичное оповещение, компонент в ошибке), серый — данных пока нет.\nДанные собирает служба ozek-monitor раз в минуту; проверки компонентов выполняются по расписанию из раздела «Настройки».")) }}
+{% if not has_seed %}
+<div class="msg info">{{ _('Площадка ещё не описана. Откройте <a href="/wizard">мастер развёртывания</a>, чтобы описать узлы и компоненты и запустить установку.') }}</div>
+{% endif %}
+{% for e in seed_errors %}<div class="msg err">{{ _("Ошибка в seed: {e}", e=e) }}</div>{% endfor %}
+{% include "parts/dashboard_live.html" %}
+{% if wide %}<div class="cols">
+  <div class="card">
+    <h2>{{ _("Последние задания") }}</h2>
+    {% if jobs %}
+    <table><tr><th>{{ _("Задание") }}</th><th>{{ _("Состояние") }}</th><th>{{ _("Создано") }}</th></tr>
+    {% for j in jobs %}<tr><td><a href="/jobs/{{ j.id|data }}">{{ j.title }}</a></td><td>{{ m.badge(j.status) }}</td><td class="nowrap">{{ j.created|ts }}</td></tr>{% endfor %}
+    </table>
+    {% else %}{{ m.empty(_("Заданий пока не было.")) }}{% endif %}
+    <p class="small"><a href="/jobs">{{ _("Все задания →") }}</a></p>
+  </div>
+  {% if journal %}<div class="card">
+    <h2>{{ _("Журнал аудита") }}</h2>
+    {% if audit %}
+    <table><tr><th>{{ _("Время") }}</th><th>{{ _("Пользователь") }}</th><th>{{ _("Действие") }}</th></tr>
+    {% for a in audit %}<tr><td class="nowrap">{{ a.time|ts }}</td><td>{{ a.user }}</td><td>{{ a.action }} — {{ a.component }}{% if a.result %} {{ m.badge("succeeded" if a.result == "ok" else "failed") }}{% endif %}</td></tr>{% endfor %}
+    </table>
+    {% else %}{{ m.empty(_("Записей пока нет.")) }}{% endif %}
+    <p class="small"><a href="/journal">{{ _("Весь журнал →") }}</a></p>
+  </div>{% endif %}
+</div>{% endif %}
+{% endblock %}

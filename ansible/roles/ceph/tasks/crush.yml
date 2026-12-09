@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Site-aware CRUSH map (failure_domain datacenter, on the cluster head): bucket `datacenter <site>` under
+# root default for every site of the cluster and every host bucket of the cluster under its site. Checked
+# before anything changes: site names must be free in CRUSH and enough sites must carry OSDs, otherwise
+# pools on replicated_site could not reach min_size. Hosts without OSDs have no bucket yet (the next run
+# moves them). Idempotent: only missing buckets and misplaced hosts are touched.
+- name: CRUSH | current tree
+  ansible.builtin.command: ceph osd tree -f json
+  register: ceph_crush_tree
+  changed_when: false
+
+- name: CRUSH | changes for the site layout
+  ansible.builtin.set_fact:
+    ceph_crush_plan: "{{ ceph_crush_tree.stdout | from_json | tulpar_crush_plan(ceph_cl.sites) }}"
+    ceph_crush_need: "{{ ([ceph_cl.ceph.pool_min_size] + (ceph_cl.ceph.pools | map(attribute='min_size') | list)) | map('int') | max }}"
+
+- name: CRUSH | site names are free in the CRUSH map
+  ansible.builtin.assert:
+    that:
+      - ceph_crush_plan.conflicts | length == 0
+    fail_msg: "Ceph кластера {{ ceph_cl.name }}: {{ ceph_crush_plan.conflicts | join('; ') }}"
+    quiet: true
+
+- name: CRUSH | enough sites carry OSDs (one copy per site)
+  ansible.builtin.assert:
+    that:
+      - ceph_crush_plan.sites_with_osds | length >= ceph_crush_need | int
+    fail_msg: >-
+      Ceph кластера {{ ceph_cl.name }}: OSD есть только на площадках {{ ceph_crush_plan.sites_with_osds | join(', ') or 'нет' }},
+      а при домене отказа datacenter каждая копия хранится на своей площадке (min_size {{ ceph_crush_need }}) — пулы
+      остановились бы. Добавьте диски для OSD на узлах остальных площадок (nodes[].ceph_osd_devices).
+    quiet: true
+
+- name: CRUSH | fewer sites with OSDs than copies
+  ansible.builtin.debug:
+    msg: >-
+      ВНИМАНИЕ: Ceph кластера {{ ceph_cl.name }}: OSD только на площадках {{ ceph_crush_plan.sites_with_osds | join(', ') }}
+      — пулы размером {{ ceph_cl.ceph.pool_size }} будут работать с неполным числом копий (HEALTH_WARN)
+  when: ceph_crush_plan.sites_with_osds | length < ceph_cl.ceph.pool_size | int
+
+- name: CRUSH | datacenter buckets
+  ansible.builtin.command: "ceph osd crush add-bucket {{ item }} datacenter"
+  loop: "{{ ceph_crush_plan.add }}"
+  changed_when: true
+
+- name: CRUSH | datacenter buckets under root default
+  ansible.builtin.command: "ceph osd crush move {{ item }} root=default"
+  loop: "{{ ceph_crush_plan.move_buckets }}"
+  changed_when: true
+
+- name: CRUSH | hosts under their site
+  ansible.builtin.command: "ceph osd crush move {{ item.host }} datacenter={{ item.site }}"
+  loop: "{{ ceph_crush_plan.move_hosts }}"
+  loop_control: {label: "{{ item.host }} -> {{ item.site }}"}
+  changed_when: true

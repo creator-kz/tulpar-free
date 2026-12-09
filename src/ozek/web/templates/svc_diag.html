@@ -1,0 +1,41 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Диагностика"), _("Проверки платформы сейчас и пакет диагностики: журналы, телеметрия и сведения о работе продукта в одном архиве для разработчиков — чтобы найти причину сбоя и сделать продукт стабильнее.")) }}
+<div class="card">
+  <h2>{{ _("Пакет диагностики") }}</h2>
+  {% if busy %}<p class="msg info">{{ _("Пакет собирается:") }} <a href="/jobs/{{ busy.id|data }}">{{ busy.title }}</a></p>{% endif %}
+  <form method="post" action="/diagnostics/bundle" class="form">{{ m.csrf_field(csrf) }}
+    <label>{{ _("Период") }} <select name="hours">{% for h, label in [(1, _("последний час")), (6, _("6 часов")), (24, _("24 часа")), (72, _("3 дня")), (168, _("7 дней"))] %}<option value="{{ h }}"{% if h == 24 %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <fieldset class="choices"><legend>{{ _("Что собрать") }}</legend>
+      {% for p, label in [("logs", _("журналы служб, заданий и ядра")), ("telemetry", _("телеметрия: метрики периода, оповещения, инциденты ИИ")), ("product", _("работа продукта: версии, проверки, отчёты узлов")), ("config", _("конфигурация без секретов"))] %}<label><input type="checkbox" name="part" value="{{ p }}" checked> {{ label }}</label>{% endfor %}
+    </fieldset>
+    {% if nodes %}<fieldset class="choices"><legend>{{ _("Узлы (ни одного не отмечено — все)") }}</legend>
+      {% for n in nodes %}<label><input type="checkbox" name="node" value="{{ n|data }}"> {{ n|data }}</label>{% endfor %}
+    </fieldset>{% endif %}
+    <fieldset class="choices"><label><input type="checkbox" name="anonymize" value="1"> {{ _("Обезличить: имена узлов, кластеров и ВМ, домен и IP-адреса заменяются псевдонимами (таблица соответствия остаётся на контроллере)") }}</label></fieldset>
+    <p class="small muted">{{ _("Секреты, ключи, токены, пароли и контакты людей в пакет не попадают никогда.") }}</p>
+    <button class="primary"{% if busy %} disabled{% endif %}>{{ _("Собрать пакет диагностики") }}</button>
+  </form>
+  {% if bundles %}<div class="tablewrap"><table>
+    <tr><th>{{ _("Пакет") }}</th><th>{{ _("Собран") }}</th><th>{{ _("Размер") }}</th><th>SHA-256</th></tr>
+    {% for b in bundles %}<tr><td class="mono small"><a href="/diagnostics/file/{{ b.name|data }}" download>{{ b.name|data }}</a>{% if b.anonymized %} <span class="badge muted">{{ _("обезличен") }}</span>{% endif %}</td><td>{{ b.time|ts }}</td><td>{{ b.size|bytes }}</td>
+      <td class="mono small"><a href="/diagnostics/file/{{ (b.name ~ '.sha256')|data }}" download>{{ b.sha256[:16]|data }}…</a></td></tr>{% endfor %}
+  </table></div>
+  <p class="small muted">{{ _("На контроллере хранятся последние {n} пакета.", n=keep) }}</p>{% endif %}
+</div>
+<div class="card row">
+  <span class="badge {{ ({'crit': 'crit', 'warn': 'warn'}.get(rep.status, 'ok'))|data }}">{{ {"crit": _("есть критичные проблемы"), "warn": _("есть замечания")}.get(rep.status, _("всё в порядке")) }}</span>
+  {{ _('<span class="small">критично: {crit} · внимание: {warn} · на {ts}</span>', crit=rep.counts.crit, warn=rep.counts.warn, ts=rep.ts|ts) }}
+</div>
+{% if rep.findings %}<div class="card"><div class="tablewrap"><table>
+<tr><th>{{ _("Важность") }}</th><th>{{ _("Где") }}</th><th>{{ _("Что") }}</th><th>{{ _("Что сделать") }}</th></tr>
+{% for f in rep.findings %}<tr>
+<td><span class="badge {{ ('crit' if f.severity == 'crit' else ('warn' if f.severity == 'warn' else 'muted'))|data }}">{{ sev_text.get(f.severity, f.severity) }}</span></td>
+<td class="small">{{ f.area }}</td>
+<td>{% if f.href %}<a href="{{ (console_base ~ f.href)|data }}" target="_blank" rel="noopener">{{ f.title }}</a>{% else %}{{ f.title }}{% endif %}{% if f.detail %}<br><span class="small muted">{{ f.detail }}</span>{% endif %}</td>
+<td class="small">{{ f.advice }}</td>
+</tr>{% endfor %}</table></div></div>
+{% else %}{{ m.empty(_("Проблем не найдено.")) }}{% endif %}
+{% endblock %}

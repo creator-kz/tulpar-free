@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Runs on the head of every cluster (position 0 of its node list, see 20-cluster.yml): creates the PVE
+# cluster unless the head is already a member. A head that belongs to another cluster stops the run.
+- name: Cluster | membership of the head
+  ansible.builtin.import_tasks: membership.yml
+
+- name: Cluster | the head is not a member of another cluster
+  ansible.builtin.assert:
+    that:
+      - evi_cluster_current == evi_cluster_def.name
+    fail_msg: >-
+      Узел {{ inventory_hostname }} уже состоит в кластере «{{ evi_cluster_current }}», а по seed он создаёт кластер
+      «{{ evi_cluster_def.name }}». Исправьте seed (topology.clusters, nodes[].cluster) или выведите узел из
+      кластера вручную.
+    quiet: true
+  when: evi_cluster_clustered | bool
+
+- name: Cluster | the keys and certificates of the head before its cluster
+  ansible.builtin.include_role:
+    name: evi_base
+    tasks_from: certs
+  when: not (evi_cluster_clustered | bool)
+
+- name: Cluster | create {{ evi_cluster_def.name }}
+  ansible.builtin.command:
+    argv: "{{ ['pvecm', 'create', evi_cluster_def.name] + (node.links | tulpar_corosync_links) }}"
+  when: not (evi_cluster_clustered | bool)
+  changed_when: true
+
+- name: Cluster | wait for quorum on the head
+  ansible.builtin.command: pvecm status
+  register: evi_cluster_status
+  until: >-
+    evi_cluster_status.rc == 0 and
+    (evi_cluster_status.stdout is search('Quorate:\\s+Yes'))
+  retries: 30
+  delay: 5
+  changed_when: false
+
+- name: Cluster | datacenter options (migration network, HA shutdown policy)
+  ansible.builtin.command:
+    argv: "{{ ['pvesh', 'set', '/cluster/options', '--ha', 'shutdown_policy=migrate']
+              + (['--migration', 'type=' ~ tulpar.network.migration.type ~ ',network=' ~ tulpar.network.migration.cidr]
+                 if tulpar.network.migration else []) }}"
+  changed_when: false

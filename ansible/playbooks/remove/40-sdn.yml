@@ -1,0 +1,131 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# SDN removal: deletes only the SDN objects described in the model (Tulpar-managed), on the head of every
+# PVE cluster (its own /etc/pve/sdn, its view of the model: tulpar_sdn_for), then the SDN fabric tulpar.
+# disable and purge are identical (SDN holds no data). Refuses while guests use the VNets (fabric VNets included).
+- name: SDN | remove zones, VNets, subnets, controllers, IPAMs
+  hosts: "{{ (tulpar | tulpar_cluster_hosts | join(',')) if tulpar.components.cluster.enabled else 'evi_controller' }}"
+  gather_facts: false
+  any_errors_fatal: true  # a refusal on one cluster stops the removal everywhere (lockstep: before any change)
+  tags: [sdn]
+  vars:
+    sdn_rm: "{{ tulpar | tulpar_sdn_for(inventory_hostname) }}"
+    sdn_rm_vnets: "{{ sdn_rm.vnets | map(attribute='id') | list }}"
+  tasks:
+    - name: SDN remove | guests attached to Tulpar VNets
+      ansible.builtin.shell: >-
+        set -o pipefail;
+        grep -HoE '^net[0-9]+:.*bridge=({{ sdn_rm_vnets | join('|') }})(,|$)'
+        /etc/pve/nodes/*/qemu-server/*.conf /etc/pve/nodes/*/lxc/*.conf 2>/dev/null
+        | sed -E 's#^/etc/pve/nodes/([^/]+)/(qemu-server|lxc)/([0-9]+)\.conf:(net[0-9]+):.*bridge=([^,]+).*#\3 (\1, \4 → \5)#'
+        | sort -u || true
+      args:
+        executable: /bin/bash
+      register: sdn_rm_users
+      changed_when: false
+      when: sdn_rm_vnets | length > 0
+
+    - name: SDN remove | refuse while VNets are in use
+      ansible.builtin.assert:
+        that:
+          - sdn_rm_users.stdout_lines | default([]) | length == 0
+        fail_msg: >-
+          VNet используются ВМ (VMID, узел, интерфейс → VNet): {{ sdn_rm_users.stdout_lines | join('; ') }}.
+          Переключите их сетевые интерфейсы на другие мосты и повторите отключение.
+        quiet: true
+
+    - name: SDN remove | current zones
+      ansible.builtin.command: pvesh get /cluster/sdn/vnets --output-format json
+      register: sdn_rm_have
+      changed_when: false
+
+    - name: SDN remove | subnets
+      pve_object:
+        path: "/cluster/sdn/vnets/{{ item.vnet }}/subnets"
+        id_key: subnet
+        id: "{{ item.cidr }}"
+        object_id: "{{ (sdn_rm.vnets | selectattr('id', 'equalto', item.vnet) | first).zone }}-{{ item.cidr | replace('/', '-') }}"
+        state: absent
+      loop: "{{ sdn_rm.subnets | selectattr('vnet', 'in', sdn_rm_have.stdout | from_json | map(attribute='vnet') | list) | list }}"
+      loop_control: {label: "{{ item.vnet }} {{ item.cidr }}"}
+      register: sdn_rm_r1
+
+    - name: SDN remove | vnets
+      pve_object: {path: /cluster/sdn/vnets, id_key: vnet, id: "{{ item }}", state: absent}
+      loop: "{{ sdn_rm_vnets }}"
+      register: sdn_rm_r2
+
+    - name: SDN remove | VNets that still use our zones (created by hand)
+      ansible.builtin.command: pvesh get /cluster/sdn/vnets --output-format json
+      register: sdn_rm_left
+      changed_when: false
+
+    - name: SDN remove | zones without foreign VNets
+      pve_object: {path: /cluster/sdn/zones, id_key: zone, id: "{{ item.id }}", state: absent}
+      loop: "{{ sdn_rm.zones | rejectattr('id', 'in', sdn_rm_left.stdout | from_json | map(attribute='zone') | list) | list }}"
+      loop_control: {label: "{{ item.id }}"}
+      register: sdn_rm_r3
+
+    - name: SDN remove | zones kept because they contain VNets not managed by Tulpar
+      ansible.builtin.debug:
+        msg: "Зона {{ item.id }} оставлена: в ней есть VNet, созданные вручную"
+      loop: "{{ sdn_rm.zones | selectattr('id', 'in', sdn_rm_left.stdout | from_json | map(attribute='zone') | list) | list }}"
+      loop_control: {label: "{{ item.id }}"}
+
+    - name: SDN remove | controllers
+      pve_object: {path: /cluster/sdn/controllers, id_key: controller, id: "{{ item.id }}", state: absent}
+      loop: "{{ sdn_rm.controllers }}"
+      loop_control: {label: "{{ item.id }}"}
+      register: sdn_rm_r4
+
+    - name: SDN remove | external IPAMs
+      pve_object: {path: /cluster/sdn/ipams, id_key: ipam, id: "{{ item.id }}", state: absent}
+      loop: "{{ sdn_rm.ipams | rejectattr('type', 'equalto', 'pve') | list }}"
+      loop_control: {label: "{{ item.id }}"}
+      register: sdn_rm_r5
+
+    # after its EVPN controller: WireGuard peers cleared, fabric nodes deleted, fabric deleted (docs/STAGE3.md §3);
+    # the private keys go away with the next apply (PVE cleans wg-keys.cfg)
+    - name: SDN remove | SDN fabric tulpar (tulpar fabric remove)
+      ansible.builtin.command:
+        argv: [tulpar, fabric, remove, --yes, --json]
+      register: sdn_rm_r6
+      changed_when: sdn_rm_r6.stdout is search('"changed":true')
+      when: tulpar | tulpar_fabric_for(inventory_hostname) | length > 0
+
+    - name: SDN remove | no pending network of a node before the apply (it would go live without the rollback)
+      ansible.builtin.include_role: {name: sdn, tasks_from: pending_network}
+      when: (sdn_rm_r1 is changed) or (sdn_rm_r2 is changed) or (sdn_rm_r3 is changed) or (sdn_rm_r4 is changed)
+            or (sdn_rm_r5 is changed) or (sdn_rm_r6 is changed)
+
+    - name: SDN remove | apply on all nodes
+      ansible.builtin.command: pvesh set /cluster/sdn
+      when: (sdn_rm_r1 is changed) or (sdn_rm_r2 is changed) or (sdn_rm_r3 is changed) or (sdn_rm_r4 is changed)
+            or (sdn_rm_r5 is changed) or (sdn_rm_r6 is changed)
+      changed_when: true
+      register: sdn_rm_applied
+
+    - name: SDN remove | wait for the reload the apply started  # noqa: no-handler
+      ansible.builtin.include_role:
+        name: sdn
+        tasks_from: wait_apply
+      vars:
+        sdn_apply_stdout: "{{ sdn_rm_applied.stdout }}"
+      when: sdn_rm_applied is changed
+
+# every node: the reverse-path filter exemption of exit nodes goes with the fabric (docs/ru/FABRIC.md §5)
+- name: SDN remove | node settings of the fabric
+  hosts: evi_nodes
+  gather_facts: false
+  tags: [sdn]
+  tasks:
+    - name: SDN remove | reverse-path filter exemption
+      ansible.builtin.file:
+        path: /etc/sysctl.d/tulpar-fabric.conf
+        state: absent
+      register: sdn_rm_rpf
+
+    - name: SDN remove | reverse-path filter back to the configured system value  # noqa: no-handler
+      ansible.builtin.command: /usr/lib/systemd/systemd-sysctl --prefix=/net/ipv4/conf/all
+      when: sdn_rm_rpf is changed
+      changed_when: true

@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Once per cluster, on its head: pmxcfs replicates both to every node of the cluster — also to a node that joins
+# later, whose agent then starts by itself (docs/STAGE6.md §1.1, «zero touch»).
+- name: Metrics | EVI metric server «tulpar» (pvestatd of every node → its own agent, UDP 127.0.0.1:{{ metrics_push_port }})
+  pve_object:
+    path: /cluster/metrics/server
+    id_key: id
+    id: tulpar
+    params:
+      type: influxdb
+      server: 127.0.0.1
+      port: "{{ metrics_push_port }}"
+      influxdbproto: udp
+      mtu: 1500
+    update_ignore: [type]
+    update_always: [server, port]   # required by PVE on every update of a metric server
+    id_in_path: true                # POST /cluster/metrics/server/{id}
+  delegate_to: "{{ metrics_cluster.head }}"
+  run_once: true
+  loop: "{{ tulpar.topology.clusters }}"
+  loop_control:
+    loop_var: metrics_cluster
+    label: "{{ metrics_cluster.name }}"
+
+- name: Metrics | cluster document /etc/pve/priv/tulpar/metrics.json (agents configure themselves from it)
+  ansible.builtin.command:
+    argv: [tulpar, metrics, install-doc]
+    stdin: "{{ tulpar | tulpar_metrics_doc(metrics_cluster.name, tulpar_secrets) | to_json }}"
+  register: metrics_r_doc
+  changed_when: metrics_r_doc.stdout | trim == 'changed'
+  delegate_to: "{{ metrics_cluster.head }}"
+  run_once: true
+  loop: "{{ tulpar.topology.clusters }}"
+  loop_control:
+    loop_var: metrics_cluster
+    label: "{{ metrics_cluster.name }}"
+  no_log: true   # the document carries the agent account password

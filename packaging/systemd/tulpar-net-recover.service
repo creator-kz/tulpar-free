@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: BUSL-1.1
+[Unit]
+Description=Tulpar: an unconfirmed network change of the node undone at boot
+Documentation=file:///usr/share/doc/tulpar/README.md
+# a change of the console («Сеть → Узлы») neither confirmed nor rolled back: the node restarted within the window of its
+# confirmation, and the transient timer of the rollback went with the reboot (the audit of 1.18.0, STO-05) — the
+# configuration before it is put back before the network comes up
+DefaultDependencies=no
+After=local-fs.target systemd-tmpfiles-setup.service
+Before=network-pre.target networking.service shutdown.target
+Conflicts=shutdown.target
+Wants=network-pre.target
+ConditionPathExists=/var/lib/tulpar/net/last.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/tulpar net recover
+StandardOutput=journal
+
+[Install]
+WantedBy=multi-user.target

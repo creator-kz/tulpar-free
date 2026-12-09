@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# corosync-qdevice on every node of a cluster with a QDevice (before `pvecm qdevice setup`).
+- name: QDevice | corosync-qdevice package
+  block:
+    - name: QDevice | install corosync-qdevice
+      ansible.builtin.apt:
+        name: corosync-qdevice
+        state: present
+        install_recommends: false
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+  rescue:
+    - name: QDevice | the package is not available
+      ansible.builtin.fail:
+        msg: >-
+          QDevice: не удалось установить пакет corosync-qdevice на {{ inventory_hostname }}
+          ({{ ansible_failed_result.msg | default('') | truncate(300) }}). Проверьте источники apt узла; на офлайн-площадке
+          пакет должен быть в локальном репозитории.

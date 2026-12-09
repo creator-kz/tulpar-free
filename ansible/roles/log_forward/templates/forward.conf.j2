@@ -1,0 +1,25 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+# Tulpar: node log forwarding (managed by ansible/roles/log_forward — edit the sinks in the console «Безопасность»)
+# input: the Debian defaults of rsyslog (imuxsock — journald forwards to it, ForwardToSyslog=yes; imklog)
+template(name="TulparRFC5424" type="string"
+         string="<%PRI%>1 %TIMESTAMP:::date-rfc3339% %HOSTNAME% %APP-NAME% %PROCID% %MSGID% [tulpar@32473 node=\"%HOSTNAME%\" site=\"{{ tulpar.site.name }}\"] %msg%\n")
+{% for s in log_forward_sinks %}
+{% set proto = s.protocol %}
+# sink {{ s.name }}: {{ proto }}://{{ s.host }}:{{ s.port }}
+action(type="omfwd" name="tulpar_{{ s.name }}" target="{{ s.host }}" port="{{ s.port }}"
+       protocol="{{ 'udp' if proto == 'udp' else 'tcp' }}" template="TulparRFC5424"
+{% if proto != 'udp' %}
+       TCP_Framing="octet-counted"
+{% endif %}
+{% if proto == 'tls' %}
+       StreamDriver="gtls" StreamDriverMode="1" StreamDriverAuthMode="x509/name"
+       StreamDriverPermittedPeers="{{ s.server_name }}"
+{% if s.ca != 'system' %}
+       StreamDriver.CAFile="{{ log_forward_ca_dir }}/{{ s.name }}.pem"
+{% else %}
+       StreamDriver.CAFile="/etc/ssl/certs/ca-certificates.crt"
+{% endif %}
+{% endif %}
+       queue.type="LinkedList" queue.filename="tulpar_{{ s.name }}" queue.maxDiskSpace="{{ log_forward_queue_max }}"
+       queue.saveOnShutdown="on" action.resumeRetryCount="-1" action.resumeInterval="10")
+{% endfor %}

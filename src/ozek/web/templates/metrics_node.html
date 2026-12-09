@@ -1,0 +1,22 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<p class="small">{{ _('<a href="/metrics">← Метрики</a> ·') }} <a href="/nodes/{{ node.cluster|data }}/{{ node.name|data }}">{{ _("Узел в разделе «Виртуализация»") }}</a> · <a href="/hardware/{{ node.name|data }}">{{ _("Оборудование") }}</a></p>
+{{ m.header(_("Метрики узла {name}", name=node.name), _("Кластер {cluster}{site}.", cluster=node.cluster, site=(_(", площадка {site}", site=node.site) if node.site else "")), actions="node:" ~ node.cluster ~ "/" ~ node.name) }}
+{% with ncluster=node.cluster, nname=node.name, tab="monitor" %}{% include "parts/node_tabs.html" %}{% endwith %}
+{{ m.ranges(rng, base) }}
+<div class="card"><table class="kv">
+<tr><th>{{ _("Последние данные") }}</th><td>{{ _("{age} назад", age=info.age) }}</td></tr>
+<tr><th>{{ _("Время работы") }}</th><td>{{ info.uptime }}</td></tr>
+<tr><th>{{ _("Логических процессоров") }}</th><td>{{ info.cores }}</td></tr>
+<tr><th>{{ _("Память") }}</th><td>{{ info.mem }}</td></tr>
+<tr><th>{{ _("Ядро") }}</th><td class="mono">{{ info.kernel|kernel }}</td></tr>
+{% if ai %}<tr><th>{{ _("Здоровье (ИИ)") }}</th><td>{{ ai.score if ai.score is not none else "—" }}{% if ai.risk %} {{ _("· риск отказа оборудования:") }} <span class="badge {{ ('crit' if ai.risk.score >= 70 else ('warn' if ai.risk.score >= 40 else 'ok'))|data }}">{{ ai.risk.score }}</span>{% endif %}</td></tr>{% endif %}
+</table></div>
+{% if no_data %}<div class="msg warn">{{ _("Узел не передаёт метрики. Проверьте агент на узле: <code>tulpar metrics status</code>, <code>systemctl status tulpar-metrics-agent</code>.") }}</div>{% endif %}
+{% if ai and ai.anomalies %}<div class="card"><h2>{{ _("Аномалии") }}</h2><table><tr><th>{{ _("С") }}</th><th>{{ _("Показатель") }}</th><th>{{ _("Значение") }}</th><th>{{ _("Норма") }}</th></tr>
+{% for a in ai.anomalies %}<tr><td class="nowrap">{{ a.since|ts }}</td><td>{{ a.title }}</td><td class="mono">{{ a.value_text }}</td><td class="mono">{{ a.expected_text }}</td></tr>{% endfor %}</table></div>{% endif %}
+{% include "parts/metrics_groups.html" %}
+{% if empty_tables %}<p class="small muted">{{ _("Нет данных: {empty_tables} — на узле нет такого оборудования или функции.", empty_tables=empty_tables|join(", ")) }}</p>{% endif %}
+{% endblock %}

@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+- name: "Guest | resolve facts [{{ guest_spec.name }}]"
+  ansible.builtin.set_fact:
+    guest_cur: "{{ guest_existing[guest_spec.vmid | string] | default({}) }}"
+    guest_storage: "{{ guest_storage_auto[guest_spec.kind] if guest_spec.storage == 'auto' else guest_spec.storage }}"
+    guest_node_index: "{{ (tulpar.nodes | selectattr('name', 'equalto', guest_spec.node) | first).index }}"
+
+- name: "Guest | refuse VMID conflicts [{{ guest_spec.name }}]"
+  ansible.builtin.assert:
+    that:
+      - guest_cur == {} or guest_cur.name == guest_spec.name
+    fail_msg: >-
+      VMID {{ guest_spec.vmid }} уже занят ВМ '{{ guest_cur.name | default('?') }}' —
+      освободите его или задайте другой vmid / guests.vmid_base{{
+      ('. Это ВМ Kubernetes с прежним именем: на площадке, развёрнутой до выпуска 1.11.0, задайте в seed '
+       'components.devops.node_names: legacy (или выполните «tulpar seed migrate»)')
+      if (guest_cur.name | default('')) is match('^k8s-(cp|w)[0-9]+$') and guest_spec.name is match('^(master|worker)[0-9]+$')
+      else '' }}
+    quiet: true
+
+- name: "Guest | effective node [{{ guest_spec.name }}]"
+  ansible.builtin.set_fact:
+    guest_node: "{{ guest_cur.node | default(guest_spec.node) }}"
+
+- name: "Guest | re-enable a previously disabled guest [{{ guest_spec.name }}]"
+  ansible.builtin.command:
+    argv: ["{{ 'pct' if guest_spec.kind == 'lxc' else 'qm' }}", set, "{{ guest_spec.vmid | string }}",
+           --onboot, "{{ '1' if guest_spec.onboot else '0' }}", --tags, "{{ guest_spec.tags | join(';') }}"]
+  delegate_to: "{{ guest_node }}"
+  when: guest_cur != {} and 'tulpar-disabled' in (guest_cur.tags | default('')).split(';')
+  changed_when: true
+
+# tags the model added later (e.g. k8s-cp / k8s-worker of the availability groups «apart», release 1.4.0) reach the
+# guests created before; tags set by hand stay
+- name: "Guest | tags of an existing guest [{{ guest_spec.name }}]"
+  ansible.builtin.command:
+    argv: ["{{ 'pct' if guest_spec.kind == 'lxc' else 'qm' }}", set, "{{ guest_spec.vmid | string }}",
+           --tags, "{{ (guest_cur_tags + guest_spec.tags) | unique | join(';') }}"]
+  vars:
+    guest_cur_tags: "{{ (guest_cur.tags | default('')).replace(',', ';').split(';') | select | list }}"
+  delegate_to: "{{ guest_node }}"
+  when:
+    - guest_cur != {}
+    - "'tulpar-disabled' not in guest_cur_tags"
+    - guest_spec.tags | difference(guest_cur_tags) | length > 0
+  changed_when: true
+
+- name: "Guest | create LXC [{{ guest_spec.name }}]"
+  ansible.builtin.include_tasks: lxc.yml
+  when: guest_spec.kind == 'lxc' and guest_cur == {}
+
+- name: "Guest | create VM [{{ guest_spec.name }}]"
+  ansible.builtin.include_tasks: vm.yml
+  when: guest_spec.kind == 'vm' and guest_cur == {}
+
+- name: "Guest | forget stale SSH host key of a new guest [{{ guest_spec.name }}]"
+  ansible.builtin.command: "ssh-keygen -R {{ guest_spec.ip }} -f /var/lib/tulpar/known_hosts"
+  when: guest_cur == {}
+  changed_when: false
+  failed_when: false
+
+- name: "Guest | ensure running [{{ guest_spec.name }}]"
+  ansible.builtin.command: "{{ 'pct' if guest_spec.kind == 'lxc' else 'qm' }} start {{ guest_spec.vmid }}"
+  delegate_to: "{{ guest_node }}"
+  register: guest_start
+  changed_when: guest_start.rc == 0
+  failed_when: guest_start.rc != 0 and 'already running' not in guest_start.stderr
+  when: guest_cur == {} or guest_cur.status | default('') != 'running'
+
+- name: "Guest | bootstrap LXC (python3, apt, timezone) [{{ guest_spec.name }}]"
+  ansible.builtin.include_tasks: bootstrap_lxc.yml
+  when: guest_spec.kind == 'lxc'
+
+- name: "Guest | wait for SSH [{{ guest_spec.name }}]"
+  ansible.builtin.wait_for:
+    host: "{{ guest_spec.ip }}"
+    port: 22
+    timeout: "{{ guest_wait_ssh_timeout }}"
+    search_regex: OpenSSH
+
+- name: "Guest | enable HA [{{ guest_spec.name }}]"
+  ansible.builtin.include_tasks: ha.yml
+  when:
+    - guest_spec.ha | bool
+    - tulpar.components.cluster.enabled
+    - guest_storage in (guest_storage_auto.shared | default([]))

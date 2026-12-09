@@ -1,0 +1,28 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{# 1.26.0: the page a one-time link of the integration API opens — https://<console>/console/open#<key>. The key is in
+   the fragment (no server gets it in a request line or a log); the script takes it, wipes it from the address bar and
+   posts it to /console/claim from this console's own page. No session of the console is needed. #}
+<!doctype html>
+<html lang="{{ lang|data }}" data-theme="{{ theme|data }}" data-look="{{ (theme if theme != 'auto' else 'volume')|data }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="same-origin">
+<title>{{ _("Консоль ВМ") }} — Tulpar VE</title>
+<script src="/ui/look.js"></script>
+<link rel="stylesheet" href="/ui/fonts.css">
+<link rel="stylesheet" href="/ui/ui.css">
+<link rel="stylesheet" href="/ui/themes.css">
+<link rel="icon" href="/favicon.ico" type="image/svg+xml">
+<script type="module" src="/ui/gconsole.js"></script>
+</head>
+<body class="loginpage">
+<main class="card login gconsole-open">
+  <h1>{{ _("Консоль ВМ") }}</h1>
+  <p id="gconsole-wait" class="muted">{{ _("Открываем консоль…") }}</p>
+  <p id="gconsole-gone" class="msg err" hidden>{{ _("Ссылка на консоль неверна, просрочена или уже использована — получите новую") }}</p>
+  <p id="gconsole-nokey" class="msg err" hidden>{{ _("В ссылке нет ключа консоли: откройте её целиком, как её выдало приложение.") }}</p>
+  <noscript><p class="msg err">{{ _("Консоль открывается в браузере с JavaScript.") }}</p></noscript>
+</main>
+</body>
+</html>

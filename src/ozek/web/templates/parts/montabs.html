@@ -1,0 +1,6 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+<div class="tabs">
+{% for href, label in [("/monitoring", _("Сводка")), ("/monitoring/nodes", _("Узлы")), ("/monitoring/storage", _("Хранилища")), ("/monitoring/ceph", "Ceph"), ("/monitoring/guests", _("Виртуальные машины")), ("/monitoring/checks", _("Проверки компонентов"))] %}
+<a href="{{ href|data }}"{% if path == href %} class="active"{% endif %}>{{ label }}</a>
+{% endfor %}
+</div>

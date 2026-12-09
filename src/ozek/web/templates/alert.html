@@ -1,0 +1,21 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<p class="small"><a href="/alerts">{{ _("← Оповещения") }}</a></p>
+{{ m.header(a.title) }}
+<div class="card"><table class="kv">
+<tr><th>{{ _("Состояние") }}</th><td>{{ m.badge(a.state) }} {{ m.badge(a.severity) }}</td></tr>
+<tr><th>{{ _("Описание") }}</th><td>{{ a.message }}</td></tr>
+<tr><th>{{ _("Объект") }}</th><td class="mono">{{ a.key }}</td></tr>
+<tr><th>{{ _("Начало / последнее подтверждение проблемы") }}</th><td>{{ a.first_ts|ts("%d.%m.%Y %H:%M:%S") }} / {{ a.last_ts|ts("%d.%m.%Y %H:%M:%S") }}</td></tr>
+<tr><th>{{ _("Устранено") }}</th><td>{{ a.resolved_ts|ts("%d.%m.%Y %H:%M:%S") if a.resolved_ts else _("нет") }}</td></tr>
+<tr><th>{{ _("Уведомление отправлено") }}</th><td>{{ a.notified_ts|ts("%d.%m.%Y %H:%M:%S") if a.notified_ts else _("нет") }}</td></tr>
+<tr><th>{{ _("Подтверждено") }}</th><td>{% if a.acked_by %}{{ a.acked_by }}, {{ a.acked_ts|ts }}{% if a.ack_comment %} — {{ a.ack_comment }}{% endif %}{% else %}{{ _("нет") }}{% endif %}</td></tr>
+{% if rule %}<tr><th>{{ _("Правило") }}</th><td><b>{{ rule.title }}</b> — {{ rule.description }}</td></tr>{% endif %}
+</table>
+{% if a.state == "firing" and not a.acked_by %}
+<form method="post" action="/alerts/{{ a.id|data }}/ack" class="row">{{ m.csrf_field(csrf) }}<input type="hidden" name="back" value="/alerts/{{ a.id|data }}"><input type="text" name="comment" placeholder="{{ _('комментарий') }}" aria-label="{{ _('Комментарий') }}"><button class="primary">{{ _("Подтвердить", _ctx="alert") }}</button></form>
+{% endif %}
+</div>
+{% endblock %}

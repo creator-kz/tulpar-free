@@ -1,0 +1,91 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Уведомления"), _("Оповещения, сводки состояния и отчёты на почту, на веб-хук и в Telegram; бот Telegram для сотрудников."), help) }}
+{% if charts_error %}<div class="msg warn">{{ _("Графики в уведомлениях недоступны: {charts_error}.", charts_error=charts_error) }}</div>{% endif %}
+{% if code %}
+<div class="card" id="code">
+  <h2>{{ _("Код привязки Telegram") }}</h2>
+  <p>{{ _("Отправьте боту") }}{% if bot_status.username %} <a href="https://t.me/{{ bot_status.username|data }}" rel="noopener noreferrer" target="_blank">@{{ bot_status.username }}</a>{% endif %} {{ _("в личном сообщении в течение 10 минут:") }}</p>
+  <p class="mono link-code">/start {{ code }} {{ m.copy("/start " ~ code) }}</p>
+  <p class="small muted">{{ _("Код показывается один раз и действует один раз. Бот будет отвечать вам с правами вашей учётной записи консоли.") }}{% if not t.bot %} {{ _("Сейчас бот выключен (Настройки → Telegram и бот → «Бот отвечает на запросы»).") }}{% endif %}</p>
+</div>
+{% endif %}
+{% if site_view %}
+<div class="cols">
+<div class="card">
+  <h2>{{ _("Каналы") }}</h2>
+  <table>
+    <tr><th>{{ _("Канал") }}</th><th>{{ _("Настройка") }}</th><th></th></tr>
+    <tr><td>{{ _("Почта") }}</td><td>{% if recipients %}{{ recipients|join(", ") }}<br><span class="small muted">{% if n.smtp_host %}SMTP {{ n.smtp_host }}:{{ n.smtp_port }} ({{ {"starttls": "STARTTLS", "ssl": "SSL/TLS", "none": _("без шифрования")}.get(n.smtp_security, n.smtp_security) }}){% else %}{{ _("через postfix узла") }}{% endif %}{% if n.charts %} {{ _("· с графиками") }}{% endif %}</span>{% else %}<span class="muted">{{ _("адреса не заданы") }}</span>{% endif %}</td>
+      <td>{% if may_manage and recipients %}<form method="post" action="/notify/test/email" class="inline-form">{{ m.csrf_field(csrf) }}<button>{{ _("Проверить") }}</button></form>{% endif %}</td></tr>
+    <tr><td>{{ _("Веб-хук") }}</td><td>{% if webhook %}<span class="mono small">{{ webhook }}</span>{% else %}<span class="muted">{{ _("не задан") }}</span>{% endif %}</td>
+      <td>{% if may_manage and n.webhook_url %}<form method="post" action="/notify/test/webhook" class="inline-form">{{ m.csrf_field(csrf) }}<button>{{ _("Проверить") }}</button></form>{% endif %}</td></tr>
+    <tr><td>Telegram</td><td>{% if tg_on %}{{ _("{badge} чатов: {chats}, важность от «{get}»", badge=m.badge("ok", _("включено")), chats=t.chats|length, get={"warning": _("предупреждение"), "critical": _("критично")}.get(t.min_severity, t.min_severity)) }}{% if t.mask_addresses %}{{ _(", адреса скрываются") }}{% endif %}{% if t.proxy %}{{ _(", через прокси") }}{% endif %}{% elif t.enabled %}{{ _("{badge} нужны токен и чаты", badge=m.badge("warn", _("не настроено"))) }}{% else %}<span class="muted">{{ _("выключено") }}</span>{% endif %}</td>
+      <td>{% if may_manage and t.token and t.chats %}<form method="post" action="/notify/test/telegram" class="inline-form">{{ m.csrf_field(csrf) }}<button>{{ _("Проверить") }}</button></form>{% endif %}</td></tr>
+  </table>
+  <p class="small">{{ _("Минимальная важность: «{get}», напоминание через {repeat_hours} ч, об устранении — {on_resolve}.", get={"warning": _("предупреждение"), "critical": _("критично")}.get(n.min_severity, n.min_severity), repeat_hours=n.repeat_hours, on_resolve=_("да") if n.on_resolve else _("нет")) }} {% if may_manage %}<a href="/settings#notify">{{ _("Изменить →") }}</a>{% endif %}</p>
+</div>
+<div class="card">
+  <h2>{{ _("Сводка состояния") }}</h2>
+  <table class="kv">
+    <tr><th>{{ _("По расписанию") }}</th><td>{% if n.digest_email or (t.digest and t.enabled) %}{{ _("{digest_times}, дни {digest_days}", digest_times=(n.digest_times or [])|join(", "), digest_days=n.digest_days) }}{% else %}{{ _("выключено") }}{% endif %}</td></tr>
+    <tr><th>{{ _("Куда") }}</th><td>{{ digest_to|join(", ") or "—" }}</td></tr>
+    <tr><th>{{ _("Графики") }}</th><td>{{ _("да") if n.digest_charts else _("нет") }}</td></tr>
+  </table>
+  {% if may_manage %}
+  <form method="post" action="/notify/digest">{{ m.csrf_field(csrf) }}
+    <label class="opt"><input type="checkbox" name="email" value="1"{% if not recipients %} disabled{% endif %}> {{ _("на почту") }}</label>
+    <label class="opt"><input type="checkbox" name="telegram" value="1"{% if not tg_on %} disabled{% endif %}> {{ _("в Telegram") }}</label>
+    <div class="actions"><button class="primary">{{ _("Отправить сводку сейчас") }}</button></div>
+  </form>
+  {% endif %}
+</div>
+</div>
+{% endif %}
+{% if telegram_links %}
+<div class="card" id="telegram">
+  <h2>{{ _("Бот Telegram") }}</h2>
+  <table class="kv">
+    <tr><th>{{ _("Бот") }}</th><td>{% if t.bot and t.token %}{{ m.badge("ok", _("отвечает")) }}{% if bot_status.username %} <a href="https://t.me/{{ bot_status.username|data }}" rel="noopener noreferrer" target="_blank">@{{ bot_status.username }}</a>{% endif %}{% else %}<span class="muted">{{ _("выключен") }}</span>{% endif %}</td></tr>
+    {% if bot_status %}<tr><th>{{ _("Связь с Telegram") }}</th><td>{% if bot_status.error %}{{ m.badge("crit", _("ошибка")) }} {{ bot_status.error }} ({{ bot_status.error_ts|ts }}){% elif bot_status.ok_ts %}{{ _("{badge} последний опрос {ok_ts}", badge=m.badge("ok", _("есть")), ok_ts=bot_status.ok_ts|ago) }}{% else %}—{% endif %}</td></tr>{% endif %}
+    <tr><th>{{ _("Вопросы ИИ-ассистенту") }}</th><td>{% if t.bot_ai and ai_on %}{{ _("да") }}{% elif t.bot_ai %}{{ _("нет — ИИ-ассистент выключен (ИИ-аналитика)") }}{% else %}{{ _("нет") }}{% endif %}</td></tr>
+  </table>
+  <h3>{{ _("Мой Telegram") }}</h3>
+  {% if my_links %}
+  <table><tr><th>{{ _("Аккаунт Telegram") }}</th><th>{{ _("Привязан") }}</th><th>{{ _("Действует до") }}</th><th>{{ _("Последний запрос") }}</th><th></th></tr>
+  {% for l in my_links %}<tr><td>{{ l.tg_name }} <span class="small muted mono">{{ l.tg_id }}</span></td><td>{{ l.linked|ts }}</td><td>{{ (l.expires|ts) if l.expires else _("бессрочно") }}</td><td>{{ (l.last|ago) if l.last else "—" }}</td>
+    <td><form method="post" action="/notify/telegram/unlink/{{ l.tg_id|data }}" class="inline-form" data-confirm="{{ _('Отвязать этот Telegram от вашей учётной записи?') }}">{{ m.csrf_field(csrf) }}<button>{{ _("Отвязать") }}</button></form></td></tr>{% endfor %}
+  </table>
+  {% else %}{{ m.empty(_("Ваш Telegram не привязан.")) }}{% endif %}
+  <form method="post" action="/notify/telegram/link">{{ m.csrf_field(csrf) }}<div class="actions"><button>{{ _("Привязать Telegram") }}</button></div></form>
+  {% if admin and all_links %}
+  <h3>{{ _("Все привязки") }}</h3>
+  <table><tr><th>{{ _("Учётная запись") }}</th><th>Telegram</th><th>{{ _("Привязан") }}</th><th>{{ _("Действует до") }}</th><th>{{ _("Последний запрос") }}</th><th></th></tr>
+  {% for l in all_links %}<tr><td>{{ l.user }}</td><td>{{ l.tg_name }} <span class="small muted mono">{{ l.tg_id }}</span></td><td>{{ l.linked|ts }}</td><td>{{ (l.expires|ts) if l.expires else _("бессрочно") }}</td><td>{{ (l.last|ago) if l.last else "—" }}</td>
+    <td><form method="post" action="/notify/telegram/unlink/{{ l.tg_id|data }}" class="inline-form" data-confirm="{{ _('Отвязать Telegram сотрудника {user}?', user=l.user) }}">{{ m.csrf_field(csrf) }}<button>{{ _("Отвязать") }}</button></form></td></tr>{% endfor %}
+  </table>
+  {% endif %}
+</div>
+{% endif %}
+{% if outbox %}
+<div class="card">
+  <h2>{{ _("Очередь повтора") }}</h2>
+  <table><tr><th>{{ _("Канал") }}</th><th>{{ _("Что") }}</th><th>{{ _("Создано") }}</th><th>{{ _("Попыток") }}</th><th>{{ _("Следующая") }}</th><th>{{ _("Последняя ошибка") }}</th></tr>
+  {% for o in outbox %}<tr><td>{{ channel_titles.get(o.channel, o.channel) }}</td><td>{{ kind_titles.get(o.kind, o.kind) }}: {{ o.title }}</td><td>{{ o.created|ts }}</td><td>{{ o.attempts }}</td><td>{{ o.next|ts }}</td><td class="small">{{ o.error }}</td></tr>{% endfor %}
+  </table>
+</div>
+{% endif %}
+{% if site_view %}
+<div class="card">
+  <h2>{{ _("Журнал доставки") }}</h2>
+  {% if journal %}
+  <table><tr><th>{{ _("Время") }}</th><th>{{ _("Канал") }}</th><th>{{ _("Что") }}</th><th>{{ _("Итог") }}</th><th>{{ _("Подробности") }}</th></tr>
+  {% for j in journal %}<tr><td class="nowrap">{{ j.ts|ts }}</td><td>{{ channel_titles.get(j.channel, j.channel) }}</td><td>{{ kind_titles.get(j.kind, j.kind) }}: {{ j.title }}{% if j.user %} <span class="small muted">({{ j.user }})</span>{% endif %}</td>
+    <td>{{ m.badge({"ok": "ok", "retry": "warn", "error": "crit", "dropped": "crit"}.get(j.result, "muted"), {"ok": _("доставлено"), "retry": _("повтор"), "error": _("ошибка"), "dropped": _("не доставлено")}.get(j.result, j.result)) }}</td><td class="small">{{ j.detail }}</td></tr>{% endfor %}
+  </table>
+  {% else %}{{ m.empty(_("Отправок пока не было.")) }}{% endif %}
+</div>
+{% endif %}
+{% endblock %}

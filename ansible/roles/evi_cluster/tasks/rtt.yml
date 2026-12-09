@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# corosync RTT from this node to the other nodes of its cluster on link0 (00-preflight.yml, CLU-12).
+# All peers are pinged in parallel (files/tulpar-rtt.sh: ping -c 5 -i 0.2 per peer), every node only
+# pings its own cluster, nodes run in parallel. Sets evi_cluster_rtt (records of tulpar_ping_parse).
+# Optional input evi_cluster_rtt_ready: {host: link0 configured} (preflight runs before evi_base).
+- name: RTT | peers of this node
+  ansible.builtin.set_fact:
+    evi_cluster_rtt_targets: "{{ tulpar | tulpar_rtt_targets(inventory_hostname, ansible_play_hosts, evi_cluster_rtt_ready | default(none)) }}"
+
+- name: RTT | ping the peers
+  ansible.builtin.command:
+    argv: "{{ ['bash', '-c', lookup('ansible.builtin.file', 'tulpar-rtt.sh'), 'tulpar-rtt'] + (evi_cluster_rtt_targets | tulpar_rtt_argv) }}"
+  register: evi_cluster_rtt_raw
+  changed_when: false
+  check_mode: false
+  when: evi_cluster_rtt_targets | length > 0
+
+- name: RTT | results
+  ansible.builtin.set_fact:
+    evi_cluster_rtt: "{{ (evi_cluster_rtt_raw.stdout | default('')) | tulpar_ping_parse }}"

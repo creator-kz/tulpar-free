@@ -1,0 +1,22 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{# The panel at the bottom (docs/STAGE18.md §3): «Недавние задачи» (the console's jobs of the last hour) and
+   «Оповещения» (the active ones). Drawn by the server; inv.js makes the two a pair of tabs, folds the panel and
+   refreshes it every 10 s from /api/ui/recent. -#}
+<section class="recent" id="recent" aria-label="{{ _('Недавние задачи и оповещения') }}">
+  <div class="recent-bar">
+    <button type="button" class="recent-tab" id="recent-tab-tasks" aria-controls="recent-tasks" aria-selected="true"><svg class="ico" aria-hidden="true"><use href="/ui/icons.svg#task"></use></svg>{{ _("Недавние задачи") }} <b class="cnt" data-count="tasks">{{ rec.tasks|length }}</b></button>
+    <button type="button" class="recent-tab" id="recent-tab-alarms" aria-controls="recent-alarms" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="/ui/icons.svg#alarm"></use></svg>{{ _("Оповещения") }} <b class="cnt{% if rec.alarms %} {{ ('crit' if rec.alarms|selectattr('state', 'equalto', 'crit')|list else 'warn')|data }}{% endif %}" data-count="alarms">{{ rec.alarms|length }}</b></button>
+    <span class="spacer"></span>
+    <button type="button" class="recent-toggle link" aria-controls="recent-body" aria-expanded="true" title="{{ _('Свернуть или развернуть панель') }}">{{ _("Свернуть") }}</button>
+  </div>
+  <div class="recent-body" id="recent-body">
+    <div id="recent-tasks" class="recent-list" aria-labelledby="recent-tab-tasks" data-empty="{{ _('За последний час заданий не было') }}">
+      {% for j in rec.tasks %}<a class="row" href="{{ j.url|data }}"><span class="badge {{ j.state|data }}">{{ j.state_title|data }}</span><span class="what">{{ j.title|data }}</span>{% if j.status == 'running' %}<progress max="100" value="{{ j.progress|data }}">{{ j.progress|data }} %</progress>{% endif %}<span class="who muted small">{{ j.user|data }}</span></a>
+      {% else %}<p class="muted small">{{ _("За последний час заданий не было") }}</p>{% endfor %}
+    </div>
+    <div id="recent-alarms" class="recent-list" aria-labelledby="recent-tab-alarms" data-empty="{{ _('Активных оповещений нет') }}">
+      {% for a in rec.alarms %}<a class="row" href="{{ (a.url or '/alerts')|data }}"><span class="badge {{ a.state|data }}">{{ _('критично') if a.state == 'crit' else _('внимание') }}</span><span class="what">{{ a.title|data }}</span><span class="who muted small">{{ a.object|data }}</span></a>
+      {% else %}<p class="muted small">{{ _("Активных оповещений нет") }}</p>{% endfor %}
+    </div>
+  </div>
+</section>

@@ -1,0 +1,22 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Виртуальные машины"), _("Все виртуальные машины и контейнеры площадки (шаблоны скрыты). Служебные ВМ Tulpar помечены компонентом.")) }}
+{% include "parts/montabs.html" %}
+<form method="get" class="card row">
+  <input type="text" name="q" value="{{ q|data }}" placeholder="{{ _('имя') }}" aria-label="{{ _('Поиск') }}">
+  <select name="status" aria-label="{{ _('Состояние') }}"><option value="">{{ _("любое состояние") }}</option><option value="running"{% if fstatus == "running" %} selected{% endif %}>{{ _("работает") }}</option><option value="stopped"{% if fstatus == "stopped" %} selected{% endif %}>{{ _("остановлена") }}</option></select>
+  <select name="component" aria-label="{{ _('Компонент') }}"><option value="">{{ _("все") }}</option>{% for k in ["powerdns", "samba_ad", "lb", "pbs", "devops"] %}<option value="{{ k|data }}"{% if component == k %} selected{% endif %}>{{ components[k].title }}</option>{% endfor %}</select>
+  <button>{{ _("Найти") }}</button>
+</form>
+<div class="card">
+{% if gap %}<div class="msg warn">{{ gap }}</div>{% else %}
+<p class="small muted">{{ _("Показано {items} из {total}.", items=items|length, total=total) }}</p>
+{% if items %}<div class="tablewrap"><table><tr><th>{{ _("Имя") }}</th><th>{{ _("Тип") }}</th><th>{{ _("Узел") }}</th><th>{{ _("Состояние") }}</th><th>CPU</th><th>{{ _("Память") }}</th><th>{{ _("Компонент") }}</th><th>{{ _("Метки") }}</th></tr>
+{% for g in items %}<tr><td>{{ g.name or (_("ВМ {vmid}", vmid=g.vmid)) }}</td><td>{{ _("ВМ") if g.type == "qemu" else _("контейнер") }}</td><td>{{ g.node }}</td><td>{{ m.vmstate(g.status) }}</td>
+<td>{{ g.cpu_pct|pct }}</td><td>{{ g.mem_pct|pct }}</td><td>{% if g.component %}<a href="/components/{{ g.component|data }}">{{ components[g.component].title if g.component in components else g.component }}</a>{% else %}—{% endif %}</td>
+<td class="small">{% for t in g.tags %}<span class="pill">{{ t }}</span>{% endfor %}</td></tr>{% endfor %}
+</table></div>{% else %}{{ m.empty(_("Ничего не найдено.")) }}{% endif %}{% endif %}
+</div>
+{% endblock %}

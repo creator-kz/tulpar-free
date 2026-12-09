@@ -1,0 +1,97 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% import "macros.html" as m %}
+{# Firewall rules of the cluster, a security group, a node or a VM (views/network.py): the table and the form. #}
+{% macro dir_text(t) -%}{{ {"in": _("входящее"), "out": _("исходящее"), "group": _("группа"), "forward": _("транзитное")}.get(t, t) }}{%- endmacro %}
+
+{% macro rules_table(rules, base, csrf, page, edit_pos=None, platform_group=None) -%}
+{% if rules %}
+{# 1.27.0: a rule is addressed by its position — under the digest of the list the page was drawn from #}
+{% set dig = rules[0].digest or "" %}
+<div class="tablewrap"><table class="fw-rules">
+  <thead><tr><th>№</th><th>{{ _("Вкл.") }}</th><th>{{ _("Направление") }}</th><th>{{ _("Действие") }}</th><th>{{ _("Макрос / протокол") }}</th><th>{{ _("Источник") }}</th><th>{{ _("Назначение", _ctx="firewall") }}</th><th>{{ _("Порт") }}</th><th>{{ _("Интерфейс") }}</th><th>{{ _("Журнал") }}</th><th>{{ _("Комментарий") }}</th><th></th></tr></thead>
+  <tbody>{% for r in rules %}<tr class="{{ ('muted' if not r.enable else '')|data }}{{ (' selected' if edit_pos is not none and r.pos == edit_pos else '')|data }}">
+    <td>{{ r.pos }}</td>
+    <td>{{ m.badge("ok", _("да")) if r.enable else m.badge("muted", _("нет")) }}</td>
+    <td>{{ dir_text(r.type) }}</td>
+    <td>{% if r.type == "group" %}<a class="mono" href="/network/{{ cluster|data }}/firewall/groups/{{ r.action|data }}">{{ r.action }}</a>{% if r.action == platform_group %} {{ _('<span class="badge ok">платформа</span>') }}{% endif %}{% else %}{{ m.badge({"ACCEPT": "ok", "DROP": "crit", "REJECT": "warn"}.get(r.action, "muted"), r.action) }}{% endif %}</td>
+    <td class="mono small">{{ r.macro or r.proto or _("любой") }}</td>
+    <td class="mono small">{{ r.source or _("любой") }}{% if r.sport %}{{ _("<br>порт {sport}", sport=r.sport) }}{% endif %}</td>
+    <td class="mono small">{{ r.dest or _("любой") }}</td>
+    <td class="mono small">{{ r.dport or "—" }}</td>
+    <td class="mono small">{{ r.iface or "—" }}</td>
+    <td class="small">{{ r.log if r.log and r.log != "nolog" else "—" }}</td>
+    <td class="small">{{ (r.comment or "")|data }}</td>
+    <td class="acts">
+      <a class="small" href="{{ page|data }}?rule={{ r.pos|data }}#rule-form">{{ _("Изменить") }}</a>
+      {% if not loop.first %}<form method="post" action="{{ base|data }}/move" class="inline">{{ m.csrf_field(csrf) }}<input type="hidden" name="pos" value="{{ r.pos|data }}"><input type="hidden" name="to" value="{{ (r.pos - 1)|data }}"><input type="hidden" name="digest" value="{{ dig|data }}"><button class="small" title="{{ _('Выше') }}">↑</button></form>{% endif %}
+      {% if not loop.last %}<form method="post" action="{{ base|data }}/move" class="inline">{{ m.csrf_field(csrf) }}<input type="hidden" name="pos" value="{{ r.pos|data }}"><input type="hidden" name="to" value="{{ (r.pos + 2)|data }}"><input type="hidden" name="digest" value="{{ dig|data }}"><button class="small" title="{{ _('Ниже') }}">↓</button></form>{% endif %}
+      <form method="post" action="{{ base|data }}/delete" class="inline" data-confirm="{{ _('Удалить правило №{pos}?', pos=r.pos) }}">{{ m.csrf_field(csrf) }}<input type="hidden" name="pos" value="{{ r.pos|data }}"><input type="hidden" name="digest" value="{{ dig|data }}"><button class="small danger">{{ _("Удалить") }}</button></form>
+    </td>
+  </tr>{% endfor %}</tbody>
+</table></div>
+{% else %}{{ m.empty(_("Правил нет.")) }}{% endif %}
+{%- endmacro %}
+
+{% macro rule_form(edit, base, csrf, scope, groups, macros, refs, actions, log_levels, page) -%}
+{% set e = edit or {} %}
+<form method="post" action="{{ base|data }}" id="rule-form">{{ m.csrf_field(csrf) }}
+  {% if edit %}<input type="hidden" name="pos" value="{{ e.pos|data }}"><input type="hidden" name="digest" value="{{ (e.digest or '')|data }}"><h3>{{ _("Правило №{pos}", pos=e.pos) }} <a class="small" href="{{ page|data }}">{{ _("новое правило") }}</a></h3>{% else %}<h3>{{ _("Новое правило") }}</h3>{% endif %}
+  <div class="formgrid">
+    <div><label for="r-type">{{ _("Направление") }}</label><select id="r-type" name="type">
+      {% for t in (["in", "out"] if scope == "group" else (["in", "out", "group", "forward"] if scope in ("cluster", "node") else ["in", "out", "group"])) %}<option value="{{ t|data }}"{% if (e.type or "in") == t %} selected{% endif %}>{{ dir_text(t) }}</option>{% endfor %}
+    </select></div>
+    <div><label for="r-action">{{ _("Действие") }}</label><select id="r-action" name="action">{% for a in actions %}<option{% if e.type != "group" and (e.action or "ACCEPT") == a %} selected{% endif %}>{{ a }}</option>{% endfor %}</select></div>
+    {% if scope != "group" %}<div><label for="r-group">{{ _("Группа безопасности (для направления «группа»)") }}</label><select id="r-group" name="group"><option value="">—</option>{% for g in groups %}<option{% if e.type == "group" and e.action == g %} selected{% endif %}>{{ g }}</option>{% endfor %}</select></div>{% endif %}
+    <div><label for="r-macro">{{ _("Макрос") }}</label><input type="text" id="r-macro" name="macro" list="fw-macros" value="{{ (e.macro or '')|data }}" placeholder="SSH, HTTPS, DNS …" class="mono"></div>
+    <div><label for="r-proto">{{ _("Протокол", _ctx="network") }}</label><input type="text" id="r-proto" name="proto" list="fw-protos" value="{{ (e.proto or '')|data }}" placeholder="tcp" class="mono"></div>
+    <div><label for="r-src">{{ _("Источник") }}</label><input type="text" id="r-src" name="source" list="fw-refs" value="{{ (e.source or '')|data }}" placeholder="{{ _('10.0.0.0/8, +набор, псевдоним') }}" class="mono"></div>
+    <div><label for="r-sport">{{ _("Порт источника") }}</label><input type="text" id="r-sport" name="sport" value="{{ (e.sport or '')|data }}" class="mono"></div>
+    <div><label for="r-dst">{{ _("Назначение", _ctx="firewall") }}</label><input type="text" id="r-dst" name="dest" list="fw-refs" value="{{ (e.dest or '')|data }}" class="mono"></div>
+    <div><label for="r-dport">{{ _("Порт назначения") }}</label><input type="text" id="r-dport" name="dport" value="{{ (e.dport or '')|data }}" placeholder="443, 8000:8100" class="mono"></div>
+    <div><label for="r-iface">{{ _("Интерфейс") }}</label><input type="text" id="r-iface" name="iface" value="{{ (e.iface or '')|data }}" placeholder="{{ 'net0' if scope == 'vm' else 'vmbr0' }}" class="mono"></div>
+    <div><label for="r-log">{{ _("Журнал") }}</label><select id="r-log" name="log">{% for l in log_levels %}<option{% if (e.log or "nolog") == l %} selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+    <div><label for="r-comment">{{ _("Комментарий") }}</label><input type="text" id="r-comment" name="comment" value="{{ (e.comment or '')|data }}" maxlength="200"></div>
+  </div>
+  <label class="inline-chk"><input type="checkbox" name="enable" value="1"{% if not edit or e.enable %} checked{% endif %}> {{ _("включено") }}</label>
+  {% if not edit %}<label class="inline-chk"><input type="checkbox" name="last" value="1"> {{ _("в конец списка (иначе — первым") }}{% if scope == "cluster" %}{{ _(", после группы платформы") }}{% endif %})</label>{% endif %}
+  <div class="actions"><button class="primary">{{ _("Сохранить правило") if edit else _("Добавить правило") }}</button></div>
+  <datalist id="fw-macros">{% for x in macros %}<option value="{{ x|data }}">{% endfor %}</datalist>
+  <datalist id="fw-protos">{% for x in ["tcp", "udp", "icmp", "ipv6-icmp", "gre", "esp", "vrrp", "ospf"] %}<option value="{{ x|data }}">{% endfor %}</datalist>
+  <datalist id="fw-refs">{% for x in refs %}<option value="{{ x|data }}">{% endfor %}</datalist>
+</form>
+{%- endmacro %}
+
+{% macro ipsets_card(ipsets, ipset, entries, action, page, csrf, protected=[], hint=None) -%}
+<div class="card" id="ipsets"><h2>{{ _("Наборы IP") }}</h2>
+  {% if hint %}<p class="small muted">{{ hint }}</p>{% endif %}
+  {% if ipsets %}
+  <div class="tablewrap"><table>
+    <thead><tr><th>{{ _("Набор") }}</th><th>{{ _("Комментарий") }}</th><th></th></tr></thead>
+    <tbody>{% for s in ipsets %}<tr{% if s.name == ipset %} class="selected"{% endif %}>
+      <td><a class="mono" href="{{ page|data }}?ipset={{ s.name|data }}#ipsets">{{ s.name }}</a>{% if s.name in protected %} {{ _('<span class="badge ok">платформа</span>') }}{% endif %}</td>
+      <td class="small">{{ (s.comment or "")|data }}</td>
+      <td class="acts">{% if s.name not in protected %}<form method="post" action="{{ action|data }}/delete" class="inline" data-confirm="{{ _('Удалить набор {name} со всеми адресами?', name=s.name) }}">{{ m.csrf_field(csrf) }}<input type="hidden" name="name" value="{{ s.name|data }}"><button class="small danger">{{ _("Удалить") }}</button></form>{% endif %}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}{{ m.empty(_("Наборов нет.")) }}{% endif %}
+  {% if ipset %}
+  <h3>{{ _('Адреса набора <span class="mono">{ipset}</span>', ipset=ipset) }}</h3>
+  {% if entries %}<div class="tablewrap"><table>
+    <thead><tr><th>{{ _("Адрес или подсеть") }}</th><th>{{ _("Исключение") }}</th><th>{{ _("Комментарий") }}</th><th></th></tr></thead>
+    <tbody>{% for x in entries %}<tr><td class="mono">{{ x.cidr }}</td><td>{{ _("да") if x.nomatch else "" }}</td><td class="small">{{ (x.comment or "")|data }}</td>
+      <td class="acts">{% if ipset not in protected %}<form method="post" action="{{ action|data }}/entry" class="inline" data-confirm="{{ _('Убрать {cidr} из набора?', cidr=x.cidr) }}">{{ m.csrf_field(csrf) }}<input type="hidden" name="name" value="{{ ipset|data }}"><input type="hidden" name="cidr" value="{{ x.cidr|data }}"><input type="hidden" name="remove" value="1"><button class="small danger">{{ _("Убрать") }}</button></form>{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>{% else %}{{ m.empty(_("В наборе нет адресов.")) }}{% endif %}
+  <form method="post" action="{{ action|data }}/entry" class="inline-form">{{ m.csrf_field(csrf) }}<input type="hidden" name="name" value="{{ ipset|data }}">
+    <label class="inline-chk">{{ _("Адрес или подсеть") }} <input type="text" name="cidr" class="mono" required placeholder="10.20.0.0/24" size="18"></label>
+    <label class="inline-chk">{{ _("Комментарий") }} <input type="text" name="comment" size="16"></label>
+    <label class="inline-chk"><input type="checkbox" name="nomatch" value="1"> {{ _("исключение") }}</label>
+    <button>{{ _("Добавить адрес") }}</button>
+  </form>
+  {% endif %}
+  <form method="post" action="{{ action|data }}" class="inline-form">{{ m.csrf_field(csrf) }}
+    <label class="inline-chk">{{ _("Новый набор") }} <input type="text" name="name" class="mono" required pattern="[A-Za-z][A-Za-z0-9_\-]{1,63}" placeholder="admins" size="16"></label>
+    <label class="inline-chk">{{ _("Комментарий") }} <input type="text" name="comment" size="18"></label>
+    <button>{{ _("Создать набор") }}</button>
+  </form>
+</div>
+{%- endmacro %}

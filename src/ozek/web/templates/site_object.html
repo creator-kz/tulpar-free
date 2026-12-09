@@ -1,0 +1,26 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(site.title or _("Площадка {site}", site=site.name), _("Площадка {name}: кластеры EVI и их узлы на ней.", name=site.name), actions="site:" ~ site.name) }}
+<nav class="tabs objtabs" aria-label="{{ _('Разделы площадки') }}">
+  {% for t, title, href in [("summary", _("Сводка"), "/sites/" ~ site.name), ("perms", _("Права"), "/sites/" ~ site.name ~ "?tab=perms"), ("topology", _("Площадки и кластеры"), "/topology")] %}<a href="{{ href|data }}"{% if tab == t %} class="active" aria-current="page"{% endif %}>{{ title }}</a>{% endfor %}
+</nav>
+{% if tab == "perms" %}
+<div class="card"><h2>{{ _("Права на эту площадку") }}</h2>
+<p class="small">{{ _("Роли, которые действуют на площадку: назначенные на всю платформу, на площадку и на её кластеры. Назначаются в разделе «Безопасность».") }}</p>
+{% if not can("security.manage") %}<p class="small">{{ _("Здесь только ваши назначения: все назначения видят администраторы безопасности.") }}</p>{% endif %}
+{% if perms %}<div class="tablewrap"><table>
+  <tr><th>{{ _("Кому") }}</th><th>{{ _("Роль") }}</th><th>{{ _("Где назначена") }}</th></tr>
+  {% for p in perms %}<tr><td class="mono small">{{ p.subject|data }}</td><td>{{ p.role_title }}</td><td>{{ p.where }}</td></tr>{% endfor %}
+</table></div>{% else %}{{ m.empty(_("Назначений, которые действуют на эту площадку, нет.")) }}{% endif %}
+</div>
+{% else %}
+<div class="card"><h2>{{ _("Кластеры") }}</h2>
+{% if clusters %}<div class="tablewrap"><table>
+  <tr><th>{{ _("Кластер") }}</th><th>{{ _("Узлы на площадке") }}</th></tr>
+  {% for c in clusters %}<tr><td><a href="/clusters/{{ c.name|data }}">{{ c.name|data }}</a></td><td>{% for n in c.nodes %}<a href="/nodes/{{ c.name|data }}/{{ n|data }}">{{ n|data }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</td></tr>{% endfor %}
+</table></div>{% else %}{{ m.empty(_("На площадке нет кластеров.")) }}{% endif %}
+</div>
+{% endif %}
+{% endblock %}

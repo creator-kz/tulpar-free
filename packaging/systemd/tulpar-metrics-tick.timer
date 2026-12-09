@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BUSL-1.1
+[Unit]
+Description=Tulpar metrics tick (every 30 s)
+Documentation=file:///usr/share/doc/tulpar/ru/METRICS.md
+
+[Timer]
+OnBootSec=45s
+OnUnitActiveSec=30s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

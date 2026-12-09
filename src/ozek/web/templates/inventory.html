@@ -1,0 +1,60 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Папки и метки"), _("Дерево папок ВМ и шаблонов всех кластеров и метки гостей с их цветами."), help) }}
+<nav class="tabs" aria-label="{{ _('Разделы') }}"><a href="/inventory"{% if tab == "folders" %} class="active" aria-current="page"{% endif %}>{{ _("Папки") }}</a><a href="/inventory?tab=tags"{% if tab == "tags" %} class="active" aria-current="page"{% endif %}>{{ _("Метки") }}</a></nav>
+{% if busy %}<div class="msg info">{{ _("Выполняется:") }} <a href="/jobs/{{ busy.id|data }}">{{ busy.title }}</a>{{ _(". Папки и цвета меток (они в seed) можно изменить после её завершения.") }}</div>{% endif %}
+{% for c, e in errors.items() %}<div class="msg err">{{ _("Кластер «{c}»: {e}", c=c, e=e) }}</div>{% endfor %}
+{% if tab == "folders" %}
+<div class="card">
+  {% if rows %}
+  <div class="tablewrap"><table class="ptree"><tr><th>{{ _("Папка") }}</th><th>{{ _("Гостей") }}</th>{% if manage %}<th>{{ _("Действия") }}</th>{% endif %}</tr>
+  {% for f in rows %}<tr>
+    <td class="d{{ f.depth|data }}"><a href="/guests?folder={{ f.id|data }}">{{ f.name }}</a></td>
+    <td>{{ f.own }}{% if f.total != f.own %} {{ _('<span class="small muted">(с вложенными {total})</span>', total=f.total) }}{% endif %}</td>
+    {% if manage %}<td class="small">
+      <details class="inline-details"><summary>{{ _("Изменить") }}</summary>
+        <form method="post" action="/inventory/folders" class="inline-form">{{ m.csrf_field(csrf) }}<input type="hidden" name="op" value="rename"><input type="hidden" name="id" value="{{ f.id|data }}"><label>{{ _("Имя") }} <input type="text" name="name" value="{{ f.name|data }}" maxlength="64" required></label><button>{{ _("Переименовать") }}</button></form>
+        <form method="post" action="/inventory/folders" class="inline-form">{{ m.csrf_field(csrf) }}<input type="hidden" name="op" value="move"><input type="hidden" name="id" value="{{ f.id|data }}"><label>{{ _("Перенести в") }} <select name="parent"><option value="">{{ _("верхний уровень") }}</option>{% for o in folders if o.id != f.id %}<option value="{{ o.id|data }}"{% if o.id == f.parent %} selected{% endif %}>{{ o.path }}</option>{% endfor %}</select></label><button>{{ _("Перенести") }}</button></form>
+        {% if f.leaf_ok %}<form method="post" action="/inventory/folders" class="inline-form">{{ m.csrf_field(csrf) }}<input type="hidden" name="op" value="create"><input type="hidden" name="parent" value="{{ f.id|data }}"><label>{{ _("Вложенная папка") }} <input type="text" name="name" maxlength="64" required></label><button>{{ _("Создать") }}</button></form>{% endif %}
+        {% if f.empty %}<form method="post" action="/inventory/folders" class="inline" data-confirm="{{ _('Удалить папку «{path}»?', path=f.path) }}">{{ m.csrf_field(csrf) }}<input type="hidden" name="op" value="delete"><input type="hidden" name="id" value="{{ f.id|data }}"><button class="danger small">{{ _("Удалить") }}</button></form>{% endif %}
+      </details></td>{% endif %}
+  </tr>{% endfor %}
+  </table></div>
+  {% else %}{{ m.empty(_("Папок пока нет.") if manage else _("Папок с вашими гостями нет.")) }}{% endif %}
+  {% if unknown %}<div class="msg warn">{{ _("У гостей есть метки папок, которых нет в seed (tulpar-folder-{unknown}): папку удалили, пока гостей не было видно, или метку поставили вручную. Гости показаны «без папки».", unknown=unknown|join(", tulpar-folder-")) }}</div>{% endif %}
+  {% if manage %}
+  <form method="post" action="/inventory/folders" class="inline-form">{{ m.csrf_field(csrf) }}<input type="hidden" name="op" value="create">
+    <label>{{ _("Новая папка") }} <input type="text" name="name" maxlength="64" required></label>
+    <label>{{ _("в") }} <select name="parent"><option value="">{{ _("верхнем уровне") }}</option>{% for o in folders if o.depth + 1 < max_depth %}<option value="{{ o.id|data }}">{{ o.path }}</option>{% endfor %}</select></label>
+    <button class="primary"{% if busy %} disabled{% endif %}>{{ _("Создать") }}</button></form>
+  <p class="small muted">{{ _("Положить гостей в папку — галочками в «Виртуальные машины» («С выбранными» → «В папку») или на странице гостя. Удаляется только пустая папка.") }}</p>
+  {% endif %}
+</div>
+{% else %}
+<div class="card">
+  {% if tag_rows %}
+  <div class="tablewrap"><table><tr><th>{{ _("Метка") }}</th><th>{{ _("Гостей") }}</th>{% if multi %}<th>{{ _("По кластерам") }}</th>{% endif %}<th>{{ _("Действия") }}</th></tr>
+  {% for t in tag_rows %}<tr>
+    <td><a class="pill {{ t.color|tagclass|data }}" href="/guests?tag={{ t.tag|urlencode|data }}">{{ t.tag }}</a></td>
+    <td>{{ t.total }}</td>
+    {% if multi %}<td class="small">{% for c, n in t.clusters.items()|sort %}{{ c }}: {{ n }}{% if not loop.last %}, {% endif %}{% endfor %}</td>{% endif %}
+    <td class="small">
+      {% if manage %}<details class="inline-details"><summary>{{ _("Цвет") }}</summary>
+        <form method="post" action="/inventory/tags/color" class="swatches">{{ m.csrf_field(csrf) }}<input type="hidden" name="tag" value="{{ t.tag|data }}">
+          {% for c in palette %}<label><input type="radio" name="color" value="{{ c|data }}"{% if t.color == c %} checked{% endif %}><span class="pill {{ c|tagclass|data }}">{{ t.tag }}</span></label>{% endfor %}
+          <label><input type="radio" name="color" value=""{% if not t.color %} checked{% endif %}><span class="pill tagc-none">{{ _("без цвета") }}</span></label>
+          <button{% if busy %} disabled{% endif %}>{{ _("Сохранить") }}</button></form></details>{% endif %}
+      {% if can_tag and t.total %}<details class="inline-details"><summary>{{ _("Переименовать или удалить") }}</summary>
+        <form method="post" action="/inventory/tags" class="inline-form">{{ m.csrf_field(csrf) }}<input type="hidden" name="op" value="rename"><input type="hidden" name="tag" value="{{ t.tag|data }}"><label>{{ _("Новое имя") }} <input type="text" name="new" maxlength="64" pattern="[a-z0-9_][a-z0-9_.+\-]{0,63}" required></label><button>{{ _("Переименовать у всех") }}</button></form>
+        <form method="post" action="/inventory/tags" class="inline" data-confirm="{{ _('Снять метку «{tag}» со всех гостей ({total})?', tag=t.tag, total=t.total) }}">{{ m.csrf_field(csrf) }}<input type="hidden" name="op" value="delete"><input type="hidden" name="tag" value="{{ t.tag|data }}"><button class="danger small">{{ _("Снять со всех") }}</button></form>
+      </details>{% endif %}
+    </td>
+  </tr>{% endfor %}
+  </table></div>
+  {% else %}{{ m.empty(_("Меток у ваших гостей нет.")) }}{% endif %}
+  <p class="small muted">{{ _("Поставить метку многим гостям — галочками в «Виртуальные машины» («С выбранными» → «Добавить метку»). Цвета меток консоль переносит в EVI (tag-style каждого кластера).") }}</p>
+</div>
+{% endif %}
+{% endblock %}

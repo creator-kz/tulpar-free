@@ -1,0 +1,18 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{# «Лицензирование» → «Функции» (docs/STAGE21.md §5): what the edition lets the site do now (licensing.allowed) #}
+{% block content %}
+{% include "parts/licence_head.html" %}
+
+<div class="card"><h2>{{ _("Функции") }}</h2>
+<p><span class="badge {{ mode[0]|data }}">{{ mode[1] }}</span> {{ _("Работают {ok} из {total}.", ok=features_ok, total=features|length) }}</p>
+<p class="small muted">{{ _("Чтение страниц, вход, выключение и остановка ВМ и сама лицензия работают в любом режиме.") }}</p>
+{% for kind, title in (("free", _("Бесплатная редакция: виртуализация и базовый мониторинг")), ("pro", _("Коммерческая редакция"))) %}
+<h3>{{ title }}</h3>
+<div class="tablewrap"><table><tr><th>{{ _("Функция") }}</th><th>{{ _("Сейчас") }}</th></tr>
+{% for f in features if f.kind == kind %}<tr><td>{{ f.name }}</td><td>{% if f.ok %}<span class="badge ok">{{ _("работает") }}</span>{% else %}<span class="badge crit">{{ _("остановлено") }}</span><div class="small muted">{{ f.why }}</div>{% endif %}</td></tr>{% endfor %}
+</table></div>
+{% endfor %}
+</div>
+{% endblock %}

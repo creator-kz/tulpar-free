@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: BUSL-1.1
+[Unit]
+Description=Ozek — консоль администрирования Tulpar (https://<узел>:8443)
+Documentation=file:///usr/share/doc/tulpar/ru/ADMIN.md
+After=network-online.target pve-cluster.service tulpar-firstboot-post.service ozek-link.service
+Wants=network-online.target ozek-link.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/ozek web --listen 0.0.0.0:8443
+Restart=always
+RestartSec=5
+UMask=0077
+# runs pvesh and ansible-playbook (local connection to this node) as root: no ProtectSystem here
+PrivateTmp=yes
+# /run/ozek (0700): console.sock — the integration API's way into this process for VDI (0600; docs/STAGE33.md)
+RuntimeDirectory=ozek
+RuntimeDirectoryMode=0700
+# The audit of 1.18.0 (SUP-11, DAST-03): no privileges gained through setuid/setgid files (root needs none; a
+# binary a job finds cannot grant more). Nothing more on purpose: the console's jobs deploy this node itself
+# (ansible-playbook, local connection) — packages with setuid files, disks, kernel modules, devices — and what
+# the console starts locally (qm of the migrator) inherits its filters (docs/SECURITY.md, «Консоль Ozek и API»).
+NoNewPrivileges=yes
+Environment=PYTHONUNBUFFERED=1
+# descriptors: connections of the console and of the provisioning port (each address at most 256 + 64)
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

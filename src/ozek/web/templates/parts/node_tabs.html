@@ -1,0 +1,9 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{# The tabs of a node (docs/STAGE18.md §3): Сводка, Мониторинг, Настройка (its hardware), Права, ВМ, Хранилища,
+   Задачи. Needs: ncluster, nname, tab. -#}
+{% set nbase = "/nodes/" ~ ncluster ~ "/" ~ nname %}
+<nav class="tabs objtabs" aria-label="{{ _('Разделы узла') }}">
+  {% for t, title, href in [("summary", _("Сводка"), nbase), ("monitor", _("Мониторинг"), "/metrics/nodes/" ~ ncluster ~ "/" ~ nname), ("config", _("Настройка"), "/hardware/" ~ nname), ("perms", _("Права"), nbase ~ "?tab=perms"), ("vms", _("ВМ"), "/guests?cluster=" ~ ncluster ~ "&node=" ~ nname), ("storages", _("Хранилища"), "/storages?cluster=" ~ ncluster), ("tasks", _("Задачи"), "/tasks?cluster=" ~ ncluster)] if (t != "monitor" or has_page("metrics")) and (t != "config" or has_page("hardware")) %}
+  <a href="{{ href|data }}"{% if tab == t %} class="active" aria-current="page"{% endif %}>{{ title }}</a>
+  {% endfor %}
+</nav>

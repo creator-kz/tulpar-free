@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+- name: "LXC | wait for init [{{ guest_spec.name }}]"
+  ansible.builtin.command: "pct exec {{ guest_spec.vmid }} -- /bin/true"
+  delegate_to: "{{ guest_node }}"
+  register: guest_exec
+  retries: 30
+  delay: 2
+  until: guest_exec.rc == 0
+  changed_when: false
+
+- name: "LXC | check python3 [{{ guest_spec.name }}]"
+  ansible.builtin.command: "pct exec {{ guest_spec.vmid }} -- test -x /usr/bin/python3"
+  delegate_to: "{{ guest_node }}"
+  register: guest_py
+  failed_when: false
+  changed_when: false
+
+- name: "LXC | offline apt source [{{ guest_spec.name }}]"
+  ansible.builtin.command:
+    argv:
+      - pct
+      - exec
+      - "{{ guest_spec.vmid | string }}"
+      - --
+      - /bin/sh
+      - -c
+      - >-
+        mkdir -p /etc/apt/sources.list.d &&
+        mv -f /etc/apt/sources.list.d/debian.sources /etc/apt/debian.sources.disabled 2>/dev/null;
+        printf 'Types: deb\nURIs: file:/srv/tulpar-repo\nSuites: ./\nSigned-By: /srv/tulpar-repo/tulpar-repo.gpg\n'
+        > /etc/apt/sources.list.d/tulpar.sources
+  delegate_to: "{{ guest_node }}"
+  when: tulpar.site.mode == 'offline' and guest_py.rc != 0
+  changed_when: true
+
+- name: "LXC | install python3 + ssh [{{ guest_spec.name }}]"
+  ansible.builtin.command:
+    argv: [pct, exec, "{{ guest_spec.vmid | string }}", --, /bin/sh, -c,
+           "DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 openssh-server ca-certificates"]
+  delegate_to: "{{ guest_node }}"
+  when: guest_py.rc != 0
+  register: guest_apt
+  retries: 3
+  delay: 5
+  until: guest_apt.rc == 0
+  changed_when: true
+
+# the audit of 1.18.0 (SCAN-01): a new container starts from the template's packages of the template's day — brought up
+# to the newest of its source once, when it is made (online: Debian over https, now that ca-certificates is there;
+# offline: the repository of the image, which carries the upgrades of the template's packages)
+- name: "LXC | bring the new container up to date [{{ guest_spec.name }}]"
+  ansible.builtin.command:
+    argv: [pct, exec, "{{ guest_spec.vmid | string }}", --, /bin/sh, -c,
+           "{{ guest_https_sed if tulpar.site.mode == 'online' else 'true' }} &&
+            DEBIAN_FRONTEND=noninteractive apt-get update -qq &&
+            DEBIAN_FRONTEND=noninteractive apt-get -y -qq -o Dpkg::Options::=--force-confold full-upgrade"]
+  vars:
+    guest_https_sed: >-
+      sed -i -E 's#^(URIs:[[:space:]]*)http://((deb|security)[.]debian[.]org/)#\1https://\2#'
+      /etc/apt/sources.list.d/debian.sources 2>/dev/null; true
+  delegate_to: "{{ guest_node }}"
+  when: guest_py.rc != 0
+  register: guest_upgrade
+  retries: 3
+  delay: 5
+  until: guest_upgrade.rc == 0
+  changed_when: true

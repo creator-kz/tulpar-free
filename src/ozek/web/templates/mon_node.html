@@ -1,0 +1,22 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<p class="small"><a href="/monitoring/nodes">{{ _("← Узлы") }}</a></p>
+{{ m.header(_("Узел {name}", name=n.name)) }}
+{{ m.ranges(rng, "/monitoring/nodes/" ~ n.name) }}
+<div class="card"><table class="kv">
+<tr><th>{{ _("Состояние") }}</th><td>{{ m.badge(n.status or "unknown") }}</td></tr>
+<tr><th>CPU</th><td>{{ m.meter(n.cpu_pct, th.cpu_warn_pct, 98) }} {% if n.maxcpu %}<span class="small muted">{{ _("{maxcpu} ядер", maxcpu=n.maxcpu) }}</span>{% endif %}</td></tr>
+<tr><th>{{ _("Память") }}</th><td>{{ m.meter(n.mem_pct, th.mem_warn_pct, 97, _("{mem_pct} · {mem_used} из {mem_total}", mem_pct=(n.mem_pct|pct), mem_used=(n.mem_used|bytes), mem_total=(n.mem_total|bytes))) }}</td></tr>
+<tr><th>{{ _("Корневая ФС") }}</th><td>{{ m.meter(n.rootfs_pct, th.rootfs_warn_pct, th.rootfs_crit_pct, _("{rootfs_pct} · {rootfs_used} из {rootfs_total}", rootfs_pct=(n.rootfs_pct|pct), rootfs_used=(n.rootfs_used|bytes), rootfs_total=(n.rootfs_total|bytes))) }}</td></tr>
+<tr><th>{{ _("Время работы") }}</th><td>{{ n.uptime|dur }}</td></tr>
+</table></div>
+<div class="cols"><div class="card"><h3>{{ _("Загрузка CPU, %") }}</h3>{{ cpu }}</div><div class="card"><h3>{{ _("Память, %") }}</h3>{{ mem }}</div><div class="card"><h3>{{ _("Корневая ФС, %") }}</h3>{{ fs }}</div><div class="card"><h3>{{ _("Доступность узла") }}</h3>{{ online }}</div></div>
+<div class="cols">
+<div class="card"><h2>{{ _("Виртуальные машины на узле") }}</h2>{% if guests %}<table><tr><th>{{ _("Имя") }}</th><th>{{ _("Тип") }}</th><th>{{ _("Состояние") }}</th><th>CPU</th><th>{{ _("Память") }}</th></tr>
+{% for g in guests %}<tr><td>{{ g.name or (_("ВМ {vmid}", vmid=g.vmid)) }}</td><td>{{ _("ВМ") if g.type == "qemu" else _("контейнер") }}</td><td>{{ m.vmstate(g.status) }}</td><td>{{ g.cpu_pct|pct }}</td><td>{{ g.mem_pct|pct }}</td></tr>{% endfor %}</table>{% else %}{{ m.empty(_("Нет ВМ.")) }}{% endif %}</div>
+<div class="card"><h2>{{ _("Хранилища узла") }}</h2>{% if storages %}<table><tr><th>{{ _("Хранилище") }}</th><th>{{ _("Заполнение") }}</th></tr>
+{% for s in storages %}<tr><td><a href="/monitoring/storage/{{ s.id|data }}">{{ s.storage }}</a></td><td>{{ m.meter(s.used_pct, th.storage_warn_pct, th.storage_crit_pct) }}</td></tr>{% endfor %}</table>{% else %}{{ m.empty(_("Нет данных.")) }}{% endif %}</div>
+</div>
+{% endblock %}

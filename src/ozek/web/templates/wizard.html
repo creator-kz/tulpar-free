@@ -1,0 +1,33 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<p class="small muted">{{ _("Мастер развёртывания · шаг {n} из {last}", n=step.n, last=last) }}</p>
+{{ m.header(_("Шаг {n}. {title}", n=step.n, title=step.title), step.desc, step.help) }}
+
+<div class="tabs" role="list" aria-label="{{ _('Шаги мастера') }}">
+{% for s in steps %}
+  {% if s.reachable %}
+  <a role="listitem" href="/wizard?step={{ s.n|data }}"{% if s.current %} class="active" aria-current="step"{% endif %} title="{{ _('Шаг завершён') if s.done else (_('Текущий шаг') if s.current else _('Следующий шаг')) }}">{{ "✓ " if s.done }}{{ s.n }}. {{ s.title }}</a>
+  {% else %}
+  <a role="listitem" aria-disabled="true" title="{{ _('Станет доступен после предыдущих шагов') }}">{{ s.n }}. {{ s.title }}</a>
+  {% endif %}
+{% endfor %}
+</div>
+
+{% if deployed %}<div class="msg warn">{{ _('Площадка уже развернута. Сохранение мастера заменит {seed_path} и повторно запустит развёртывание всех выбранных компонентов (шаги идемпотентны). Для включения и отключения отдельных компонентов удобнее раздел <a href="/components">«Компоненты»</a>.', seed_path=seed_path) }}</div>{% endif %}
+{% if not draft_saved %}
+<div class="msg info">{% if meta.source == "seed" %}{{ _("Мастер заполнен по текущему seed ({seed_path}).", seed_path=seed_path) }}{% elif meta.source == "broken-seed" %}{{ _("Существующий seed ({seed_path}) не читается — мастер заполнен по данным этого узла; на шаге «Запуск» файл будет заменён (копия сохранится).", seed_path=seed_path) }}{% else %}{{ _("Мастер заполнен по данным этого узла: имя, адрес и шлюз моста vmbr0, DNS, узлы кластера. Проверьте значения.") }}{% endif %} {{ _("Черновик сохранится после первого «Далее →».") }}</div>
+{% endif %}
+
+{% include "wizard_" ~ step.id ~ ".html" %}
+
+<div class="card small">
+  <div class="row">
+    <span class="muted">{% if draft_saved %}{{ _('Черновик: <span class="mono">{draft_path}</span>, изменён {updated}', draft_path=draft_path, updated=meta.updated|ts) }}{% if meta.user %} ({{ meta.user }}){% endif %}{{ _(". На узлах ничего не меняется до шага «Запуск».") }}{% else %}{{ _("Черновик ещё не сохранён.") }}{% endif %}</span>
+    <span class="spacer"></span>
+    {{ _('<a class="button" href="/wizard/draft.yaml">Скачать черновик (YAML)</a>') }}
+    <form method="post" action="/wizard/reset" class="inline" data-confirm="{{ _('Сбросить черновик? Все данные, введённые в мастере, будут удалены.') }}">{{ m.csrf_field(csrf) }}<button class="danger">{{ _("Сбросить черновик") }}</button></form>
+  </div>
+</div>
+{% endblock %}

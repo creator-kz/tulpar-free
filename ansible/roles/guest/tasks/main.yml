@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+- name: Guest | nothing to do
+  ansible.builtin.meta: end_role
+  when: guest_list | length == 0
+
+- name: Guest | read cluster resources
+  ansible.builtin.command: pvesh get /cluster/resources --type vm --output-format json
+  register: guest_resources_raw
+  changed_when: false
+
+- name: Guest | index existing guests by VMID
+  ansible.builtin.set_fact:
+    guest_existing: "{{ dict(guest_resources_raw.stdout | from_json | map(attribute='vmid') | map('string')
+                         | zip(guest_resources_raw.stdout | from_json)) }}"
+
+- name: Guest | read storages
+  ansible.builtin.command: pvesh get /storage --output-format json
+  register: guest_storage_raw
+  changed_when: false
+
+- name: Guest | pick default storages
+  ansible.builtin.set_fact:
+    guest_storage_auto: "{{ guest_storage_raw.stdout | from_json | tulpar_pick_storage(tulpar) }}"
+
+- name: Guest | create or verify each guest
+  ansible.builtin.include_tasks: one.yml
+  loop: "{{ guest_list }}"
+  loop_control:
+    loop_var: guest_spec
+    label: "{{ guest_spec.kind }} {{ guest_spec.vmid }} {{ guest_spec.name }}"

@@ -1,0 +1,70 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% macro badge(state, text=None) -%}
+<span class="badge {{ state|badge_class|data }}">{{ (text if text is not none else state|badge_text)|t }}</span>
+{%- endmacro %}
+
+{% macro health(h) -%}
+<span class="dot {{ h|data }}" title="{{ {'ok': _('норма'), 'warn': _('есть замечания'), 'crit': _('авария'), 'nodata': _('нет данных мониторинга'), 'muted': _('не используется')}.get(h, h) }}"></span>
+{%- endmacro %}
+
+{% macro meter(pct, warn=80, crit=90, label=None) -%}
+{% if pct is not number %}<span class="muted">—</span>{% else %}
+<span class="meterbox"><meter min="0" max="100" low="{{ warn|data }}" high="{{ crit|data }}" optimum="0" value="{{ ('%.1f'|format(pct))|data }}">{{ pct|pct }}</meter> <span class="mono">{{ label if label else pct|pct }}</span></span>
+{% endif %}
+{%- endmacro %}
+
+{% macro header(title, description=None, help=None, actions=None) -%}
+<div class="pagehead">
+  {# 1.18.0: «Действия» of the page's object (docs/STAGE18.md §3) — the menu of inv.js; shown when scripts run #}
+  {% if actions %}<button type="button" class="actions-btn" data-actions="{{ actions|data }}" aria-haspopup="menu" hidden>{{ _("Действия") }} ▾</button>{% endif %}
+  <h1>{{ title|t }}</h1>
+  {% if description %}<p class="lead">{{ description|t }}</p>{% endif %}
+  {% if help %}<details class="help"><summary>{{ _("Как это работает") }}</summary><div>{{ help|t }}</div></details>{% endif %}
+</div>
+{%- endmacro %}
+
+{% macro csrf_field(csrf) -%}<input type="hidden" name="_csrf" value="{{ csrf|data }}"><input type="hidden" name="idem" value="{{ new_idem()|data }}">{%- endmacro %}
+
+{# the digest of the guest configuration the page was drawn from: the platform refuses a change made over a
+   configuration changed since (another operator, the platform's own tools) instead of overwriting it #}
+{% macro digest_field(conf) -%}{% if conf and conf.digest %}<input type="hidden" name="digest" value="{{ conf.digest|data }}">{% endif %}{%- endmacro %}
+
+{% macro empty(text) -%}<p class="empty">{{ text|t }}</p>{%- endmacro %}
+
+{% macro ranges(current, base) -%}
+<div class="ranges" role="group" aria-label="{{ _('Период') }}">
+{% for r, t in [("1h", _("1 час")), ("6h", _("6 часов")), ("24h", _("24 часа")), ("7d", _("7 дней")), ("30d", _("30 дней"))] %}
+<a href="{{ base|data }}?range={{ r|data }}" class="{{ ('active' if r == current else '')|data }}">{{ t }}</a>
+{% endfor %}
+</div>
+{%- endmacro %}
+
+{% macro vmstate(status) -%}
+{{ badge(status, {"running": _("работает"), "stopped": _("остановлена"), "paused": _("приостановлена"), "unknown": _("неизвестно"), "nodata": _("нет данных")}.get(status, status)) }}
+{%- endmacro %}
+
+{% macro hastate(state) -%}
+{{ {"started": _("запущен"), "enabled": _("запущен"), "stopped": _("остановлен"), "disabled": _("отключён"), "ignored": _("не управляется"), "error": _("ошибка")}.get(state, state) }}
+{%- endmacro %}
+
+{# stage 2: copy button (shown by ui.js; without JavaScript the value is selectable text) #}
+{% macro copy(value, label=_("Копировать")) -%}
+{% if value %}<button type="button" class="copy" data-copy="{{ value|data }}" hidden>{{ label }}</button>{% endif %}
+{%- endmacro %}
+
+{# stage 2: age of a node report — nodereports.freshness() #}
+{% macro age(fr) -%}
+{% if fr.state == "missing" %}{{ _('<span class="badge muted">нет отчёта</span> <span class="small muted">узел ещё не прислал отчёт</span>') }}{% if fr.error %}<div class="small">{{ fr.error|t }}</div>{% endif %}
+{%- else %}{% if fr.state == "stale" %}{{ _('<span class="badge warn">устарел</span>') }} {% endif %}<span class="small{{ ('' if fr.state == 'stale' else ' muted')|data }}">{% if fr.age_s is none %}{{ _("время сбора неизвестно") }}{% elif fr.age_s < 60 %}{{ _("данные только что") }}{% else %}{{ _("данные {age_s} назад", age_s=fr.age_s|dur) }}{% endif %}</span>{% if fr.truncated %} {{ _('<span class="pill">сокращён до 256 КиБ</span>') }}{% endif %}{% endif %}
+{%- endmacro %}
+
+{# stage 2: cluster / site / node / «только с замечаниями» filter of a node-report page #}
+{% macro filters(action, f, cluster_names, site_list, node_names, problems_label=_("только с замечаниями")) -%}
+<form method="get" action="{{ action|data }}" class="card row inline-form filters" aria-label="{{ _('Фильтр') }}">
+  {% if cluster_names|length > 1 %}<label class="inline-chk">{{ _("Кластер") }} <select name="cluster"><option value="">{{ _("все") }}</option>{% for c in cluster_names %}<option value="{{ c|data }}"{% if f.cluster == c %} selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>{% endif %}
+  {% if site_list|length > 1 %}<label class="inline-chk">{{ _("Площадка") }} <select name="site"><option value="">{{ _("все") }}</option>{% for s in site_list %}<option value="{{ s.name|data }}"{% if f.site == s.name %} selected{% endif %}>{{ s.title }}</option>{% endfor %}</select></label>{% endif %}
+  <label class="inline-chk">{{ _("Узел") }} <select name="node"><option value="">{{ _("все") }}</option>{% for n in node_names %}<option value="{{ n|data }}"{% if f.node == n %} selected{% endif %}>{{ n }}</option>{% endfor %}</select></label>
+  <label class="inline-chk"><input type="checkbox" name="problems" value="1"{% if f.problems %} checked{% endif %}> {{ problems_label }}</label>
+  <button>{{ _("Показать") }}</button>{% if f.cluster or f.site or f.node or f.problems %} <a href="{{ action|data }}">{{ _("сбросить") }}</a>{% endif %}
+</form>
+{%- endmacro %}

@@ -1,0 +1,44 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Настройки"), _("Параметры мониторинга, пороги оповещений, получатели уведомлений и расписание отчётов. Сохраняются в /etc/tulpar/ozek.yaml; служба мониторинга применяет их в течение минуты.")) }}
+{% for e in errors %}<div class="msg err">{{ e }}</div>{% endfor %}
+{% for n in notices or [] %}<div class="msg warn pre">{{ n }}</div>{% endfor %}
+<form method="post" action="/settings">{{ m.csrf_field(csrf) }}
+{% for s in sections %}
+<div class="card" id="{{ s.id|data }}">
+  <h2>{{ s.title }}</h2>
+  {% if s.desc %}<p class="small muted">{{ s.desc }}</p>{% endif %}
+  <div class="formgrid">
+  {% for f in s.fields %}
+    <div class="field">
+      <label for="{{ f.name|data }}">{{ f.title }}</label>
+      {% if f.type == "boolean" %}
+        <input type="hidden" name="{{ f.name|data }}__present" value="1">
+        <label class="inline-chk"><input id="{{ f.name|data }}" type="checkbox" name="{{ f.name|data }}" value="1"{% if f.value %} checked{% endif %}> {{ _("включено") }}</label>
+      {% elif f.enum %}
+        <select id="{{ f.name|data }}" name="{{ f.name|data }}">{% for o in f.enum %}<option value="{{ o|data }}"{% if f.value == o|string %} selected{% endif %}>{{ o }}</option>{% endfor %}</select>
+      {% elif f.secret %}
+        <input id="{{ f.name|data }}" type="password" name="{{ f.name|data }}" autocomplete="new-password" placeholder="{{ _('задан — оставьте пустым, чтобы не менять') if f.is_set else _('не задан') }}">
+        {% if f.is_set %}<label class="inline-chk"><input type="checkbox" name="{{ f.name|data }}__clear" value="1"> {{ _("удалить") }}</label>{% endif %}
+      {% elif f.type in ("integer", "number") %}
+        <input id="{{ f.name|data }}" type="number" name="{{ f.name|data }}" value="{{ f.value|data }}"{% if f.min is not none %} min="{{ f.min|data }}"{% endif %}{% if f.max is not none %} max="{{ f.max|data }}"{% endif %}{% if f.type == "number" %} step="any"{% endif %}>
+      {% else %}
+        <input id="{{ f.name|data }}" type="text" name="{{ f.name|data }}" value="{{ f.value|data }}"{% if f.type == "array" %} placeholder="{{ _('значения через запятую') }}"{% endif %}>
+      {% endif %}
+      {% set d = f.default %}
+      <div class="hint">{{ f.desc }}{% if f.note %} {{ f.note }}{% endif %}{% if d is not none and not f.secret and d != "" and d != [] %} {{ _("По умолчанию:") }} {% if d is sameas true %}{{ _("включено") }}{% elif d is sameas false %}{{ _("выключено") }}{% elif d is iterable and d is not string %}{{ d|join(", ") }}{% else %}{{ d }}{% endif %}.{% endif %}</div>
+    </div>
+  {% endfor %}
+  </div>
+</div>
+{% endfor %}
+<div class="actions"><button class="primary">{{ _("Сохранить настройки") }}</button><a class="button" href="/settings">{{ _("Отменить изменения") }}</a></div>
+</form>
+<div class="card" id="notify-test">
+  <h2>{{ _("Проверка уведомлений") }}</h2>
+  <p class="small muted">{{ _("Отправляет тестовое оповещение получателям, указанным в сохранённых настройках (почта через postfix узла и/или webhook).") }}</p>
+  <form method="post" action="/settings/test-notify">{{ m.csrf_field(csrf) }}<button>{{ _("Отправить тестовое уведомление") }}</button></form>
+</div>
+{% endblock %}

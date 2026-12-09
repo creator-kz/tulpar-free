@@ -1,0 +1,48 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<p class="small"><a href="/guests">{{ _("← ВМ") }}</a></p>
+{{ m.header(_("Создать {kind}", kind=(_("виртуальную машину") if kind == "vm" else _("контейнер LXC"))), _("Кластер и узел определяют доступные хранилища, сети и образы."), help) }}
+{% for e in errors %}<div class="msg err">{{ e }}</div>{% endfor %}
+<div class="tabs"><a href="/guests/new?kind=vm&amp;cluster={{ cluster|data }}"{% if kind == "vm" %} class="active" aria-current="page"{% endif %}>{{ _("Виртуальная машина") }}</a><a href="/guests/new?kind=ct&amp;cluster={{ cluster|data }}"{% if kind == "ct" %} class="active" aria-current="page"{% endif %}>{{ _("Контейнер") }}</a></div>
+<form method="get" action="/guests/new" class="card inline-form">
+  <input type="hidden" name="kind" value="{{ kind|data }}">
+  <label class="inline-chk">{{ _("Кластер") }} <select name="cluster" data-autosubmit>{% for c in clusters %}<option{% if c == cluster %} selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
+  <label class="inline-chk">{{ _("Узел") }} <select name="node" data-autosubmit>{% for n in nodes %}<option{% if n == node %} selected{% endif %}>{{ n }}</option>{% endfor %}</select></label>
+  <noscript><button>{{ _("Выбрать") }}</button></noscript>
+</form>
+{% if not clusters %}{{ m.empty(_("Нет кластеров, в которых вам разрешено создавать ВМ.")) }}
+{% elif not node %}{{ m.empty(_("Нет доступных узлов.")) }}
+{% else %}
+<form method="post" action="/guests/new/{{ kind|data }}" class="card" autocomplete="off">{{ m.csrf_field(csrf) }}
+  <input type="hidden" name="cluster" value="{{ cluster|data }}"><input type="hidden" name="node" value="{{ node|data }}">
+  {% if kind == "vm" and drs_on %}<label class="inline-chk"><input type="checkbox" name="drs_auto" value="1"{% if drs_auto %} checked{% endif %}> {{ _("Узел автоматически (DRS): лучший узел кластера по нагрузке и правилам, где есть выбранное хранилище; ISO с локального хранилища оставляет узел {node}", node=node) }}</label>{% endif %}
+  <div class="formgrid">
+    <div class="field"><label for="n_name">{{ _("Имя") if kind == "vm" else _("Имя хоста") }}</label><input id="n_name" type="text" name="name" required pattern="[A-Za-z0-9]([A-Za-z0-9.\-]{0,61}[A-Za-z0-9])?" spellcheck="false"></div>
+    {% if kind == "vm" %}
+    <div class="field"><label for="n_src">{{ _("Источник") }}</label><select id="n_src" name="source"><option value="iso">{{ _("установка с ISO") }}</option><option value="import">{{ _("облачный образ (импорт диска)") }}</option></select><div class="hint">{{ _("Облачный образ (qcow2/raw в хранилище с содержимым «import») становится диском ВМ, настройка — cloud-init.") }}</div></div>
+    <div class="field"><label for="n_media">{{ _("Образ") }}</label><select id="n_media" name="media"><option value="">{{ _("— без образа —") }}</option>{% for i in media %}<option value="{{ i.volid|data }}">{{ i.volid }} ({{ "ISO" if i.content == "iso" else _("импорт") }}, {{ i.size|bytes }})</option>{% endfor %}</select></div>
+    <div class="field"><label for="n_os">{{ _("Тип ОС") }}</label><select id="n_os" name="ostype">{% for v, t in ostypes %}<option value="{{ v|data }}">{{ t }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="n_cpu">{{ _("Тип процессора") }}</label><select id="n_cpu" name="cpu">{% for c in cpu_types %}<option>{{ c }}</option>{% endfor %}</select></div>
+    {% else %}
+    <div class="field"><label for="n_media">{{ _("Шаблон") }}</label><select id="n_media" name="media" required>{% for i in media %}<option value="{{ i.volid|data }}">{{ i.volid }}</option>{% else %}<option value="">{{ _("нет шаблонов — загрузите в «Хранилища»") }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="n_pw">{{ _("Пароль root") }}</label><input id="n_pw" type="password" name="password" minlength="8" autocomplete="new-password"></div>
+    {% if can_root("vm.allocate") %}<div class="field"><label for="n_priv">{{ _("Привилегированный") }}</label><label class="inline-chk"><input id="n_priv" type="checkbox" name="privileged" value="1"> {{ _("да (по умолчанию — непривилегированный)") }}</label></div>{% endif %}
+    {% endif %}
+    <div class="field"><label for="n_keys">{{ _("Открытые ключи SSH") }}</label><textarea id="n_keys" name="sshkeys" rows="2" placeholder="ssh-ed25519 AAAA… user@host"></textarea>{% if kind == "vm" %}<div class="hint">{{ _("Для облачного образа (cloud-init); пользователь:") }}</div><input type="text" name="ciuser" placeholder="admin" aria-label="{{ _('пользователь cloud-init') }}">{% endif %}</div>
+    <div class="field"><label for="n_cores">{{ _("Ядра") }}</label><input id="n_cores" type="number" name="cores" min="1" max="512" value="2"></div>
+    <div class="field"><label for="n_mem">{{ _("Память, МиБ") }}</label><input id="n_mem" type="number" name="memory" min="64" value="{{ (4096 if kind == 'vm' else 1024)|data }}"></div>
+    {% if kind == "ct" %}<div class="field"><label for="n_swap">{{ _("Swap, МиБ") }}</label><input id="n_swap" type="number" name="swap" min="0" value="512"></div>{% endif %}
+    <div class="field"><label for="n_st">{{ _("Хранилище диска") }}</label><select id="n_st" name="storage" required>{% for s in disk_storages %}<option>{{ s }}</option>{% endfor %}</select></div>
+    {% if pool_opts or not outside %}<div class="field"><label for="n_pool">{{ _("Пул ресурсов") }}</label><select id="n_pool" name="pool">{% if outside %}<option value="">{{ _("вне пулов") }}</option>{% endif %}{% for p in pool_opts %}<option value="{{ p|replace('/', '~')|data }}"{% if p == pool %} selected{% endif %}>{{ p }}</option>{% endfor %}</select><div class="hint">{{ _("Квота пула и пулов выше него проверяется до создания.") }}</div></div>{% endif %}
+    <div class="field"><label for="n_disk">{{ _("Диск, ГиБ") }}</label><input id="n_disk" type="number" name="disk" min="1" max="65536" value="{{ (32 if kind == 'vm' else 8)|data }}"><div class="hint">{% if kind == "vm" %}{{ _("Для облачного образа — размер образа (увеличьте диск после создания).") }}{% endif %}</div></div>
+    <div class="field"><label for="n_br">{{ _("Сеть: мост или VNet") }}</label><select id="n_br" name="bridge" required>{% for b in bridges %}<option>{{ b }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="n_tag">VLAN</label><input id="n_tag" type="number" name="tag" min="1" max="4094"></div>
+    {% if kind == "ct" %}<div class="field"><label for="n_ip">{{ _("IP/префикс") }}</label><input id="n_ip" type="text" name="ip" value="dhcp"><div class="hint">{{ _("В сегменте IPAM фабрики «dhcp» — следующий свободный адрес сегмента (DHCP в фабрике нет).") }}</div></div><div class="field"><label for="n_gw">{{ _("Шлюз") }}</label><input id="n_gw" type="text" name="gw"></div>{% else %}<div class="field"><label>{{ _("Адрес") }}</label><div class="hint">{{ _("Облачный образ в сегменте IPAM фабрики получает следующий свободный адрес сегмента и его шлюз (cloud-init), в остальных сетях — DHCP.") }}</div></div>{% endif %}
+    <div class="field"><label>{{ _("После создания") }}</label><label class="inline-chk"><input type="checkbox" name="start" value="1"> {{ _("запустить") }}</label>{% if kind == "ct" %}<label class="inline-chk"><input type="checkbox" name="onboot" value="1"> {{ _("автозапуск с узлом") }}</label>{% endif %}</div>
+  </div>
+  <div class="actions"><button class="primary">{{ _("Создать") }}</button></div>
+</form>
+{% endif %}
+{% endblock %}

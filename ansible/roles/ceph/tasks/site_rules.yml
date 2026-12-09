@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# failure_domain datacenter (on the cluster head, after pools and CephFS exist): every Tulpar pool — the
+# model's pools, the CephFS data/metadata pools and the manager pool .mgr — uses replicated_site[_<class>].
+# Pools created earlier on another rule are switched (Ceph then moves the data to one copy per site).
+# Pools Tulpar does not own are never touched. With pools split by device class (Ceph profile, ceph_eff.by_class)
+# the CephFS metadata and .mgr pools go to the fast class and the CephFS data pool to hdd (any failure domain).
+- name: Site rules | pools and rules
+  ansible.builtin.command: "{{ item }}"
+  loop:
+    - ceph osd pool ls detail -f json
+    - ceph osd crush rule dump -f json
+  register: ceph_site_ls
+  changed_when: false
+
+- name: Site rules | pools on another rule
+  ansible.builtin.set_fact:
+    ceph_site_changes: >-
+      {{ ceph_site_ls.results[0].stdout | from_json
+         | tulpar_pool_rule_changes(ceph_site_ls.results[1].stdout | from_json,
+                                    ceph_eff | default(ceph_cl.ceph) | tulpar_ceph_pool_rules) }}
+
+- name: Site rules | switch the pools to the site rules
+  ansible.builtin.command:
+    argv: [ceph, osd, pool, set, "{{ item.pool }}", crush_rule, "{{ item.rule }}"]
+  loop: "{{ ceph_site_changes }}"
+  loop_control: {label: "{{ item.pool }}: {{ item.have }} -> {{ item.rule }}"}
+  changed_when: true

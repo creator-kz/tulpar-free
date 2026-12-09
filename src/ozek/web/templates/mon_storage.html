@@ -1,0 +1,15 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Хранилища"), _("Заполнение хранилищ EVI (локальные, общие, Ceph RBD/CephFS, PBS) и динамика. Пороги предупреждения и аварии задаются в «Настройках».")) }}
+{% include "parts/montabs.html" %}
+{{ m.ranges(rng, "/monitoring/storage") }}
+{% if items %}
+<div class="card"><h3>{{ _("Заполнение самых загруженных хранилищ, %") }}</h3>{{ chart }}</div>
+<div class="card"><table><tr><th>{{ _("Хранилище") }}</th><th>{{ _("Узел") }}</th><th>{{ _("Тип") }}</th><th>{{ _("Состояние") }}</th><th>{{ _("Заполнение") }}</th><th>{{ _("Содержимое") }}</th></tr>
+{% for s in items %}<tr><td><a href="/monitoring/storage/{{ s.id|data }}">{{ s.storage }}</a></td><td>{{ _("общее") if s.shared else s.node }}</td><td>{{ s.type }}</td><td>{{ m.badge(s.status) }}</td>
+<td>{{ m.meter(s.used_pct, th.storage_warn_pct, th.storage_crit_pct, _("{used_pct} · {used} из {total}", used_pct=(s.used_pct|pct), used=(s.used|bytes), total=(s.total|bytes))) }}</td><td class="small">{{ (s.content if s.content is string else s.content|join(","))|content }}</td></tr>{% endfor %}
+</table></div>
+{% else %}<div class="msg warn">{{ gap or _("Нет данных мониторинга.") }}</div>{% endif %}
+{% endblock %}

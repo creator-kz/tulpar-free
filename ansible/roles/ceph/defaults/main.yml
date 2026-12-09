@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+ceph_packages: [ceph, ceph-common, ceph-fuse, ceph-mds, ceph-volume, gdisk, nvme-cli]
+ceph_osd_wait_retries: 60
+# Ceph profile (docs/ru/TUNING.md): set the `bulk` flag on the main RBD pool(s) — the PG autoscaler then gives
+# them their full share of PGs at once instead of splitting PGs while data grows.
+ceph_bulk_main_pool: true

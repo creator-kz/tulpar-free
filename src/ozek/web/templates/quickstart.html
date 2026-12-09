@@ -1,0 +1,106 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% macro state(c) -%}<span class="badge {{ c.badge[0]|data }}">{{ c.badge[1] }}</span>{%- endmacro %}
+{% macro err(k) -%}{% if errors[k] %}<div class="err">{{ errors[k] }}</div>{% endif %}{%- endmacro %}
+{% macro gb(n) -%}{{ _("{n} ГБ", n=(n / 10**9)|round|int) }}{%- endmacro %}
+{% block content %}
+{{ m.header(_("Быстрый старт"), _("Кластер в четыре шага: узлы, сети, хранилище, HA и DRS. Каждая карточка предлагает настройку по тому, что есть на узлах, и записывает её в seed; «Применить» развёртывает."), help) }}
+{% if busy %}<div class="msg info">{{ _("Выполняется:") }} <a href="/jobs/{{ busy.id|data }}">{{ busy.title }}</a>{{ _(". Менять seed и применять можно после её завершения.") }}</div>{% endif %}
+
+<div class="qs-cards">{% for id in order %}{% set c = cards[id] %}
+  <a class="qs-card {{ c.state|data }}" href="#{{ id|data }}"><span class="qs-step">{{ loop.index }}</span><b>{{ c.title }}</b> {{ state(c) }}<span class="small muted">{{ c.summary }}</span></a>
+{% endfor %}</div>
+
+{# --- 1. nodes ------------------------------------------------------------------------------------------------ #}
+<details class="card" id="nodes"{% if cards.nodes.state != "done" or card == "node" %} open{% endif %}>
+  <summary><h2>{{ _("1. Узлы {state}", state=state(cards.nodes)) }}</h2></summary>
+  <div class="tablewrap"><table>
+    <thead><tr><th>{{ _("Узел") }}</th><th>{{ _("Адрес") }}</th><th>{{ _("В кластере") }}</th></tr></thead>
+    <tbody>{% for r in rows %}<tr><td>{{ r.name }}{% if r.controller %} {{ _('<span class="pill">контроллер</span>') }}{% endif %}</td><td>{{ r.ip }}</td>
+      <td>{% if r.member %}{{ m.badge("ok" if r.online else "crit", _("в сети") if r.online else _("не в сети")) }}{% else %}{{ m.badge("muted", _("ещё не введён")) }}{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% if provisioning %}<p class="small">{{ _("Серверы в подготовке:") }} {% for p in provisioning %}{{ p.node or p.id }} — {% if (p.ap or {}).get("on") %}{{ _("{why} (автопилот)", why=p.ap.why or prov_titles.get(p.state, p.state)) }}{% else %}{{ prov_titles.get(p.state, p.state) }}{% endif %}{% if not loop.last %}; {% endif %}{% endfor %} {{ _('(<a href="/provision">Серверы</a>).') }}</p>{% endif %}
+  <h3>{{ _("Добавить узел, установленный с ISO") }}</h3>
+  <form method="post" action="/quickstart/node">{{ m.csrf_field(csrf) }}
+    {% if node_notice %}<div class="msg info">{{ node_notice }}</div>{% endif %}
+    <div class="formgrid">
+      <div class="field"><label>{{ _("Адрес узла") }} <input type="text" name="ip" value="{{ (node_form.ip or '')|data }}" required maxlength="15" autocomplete="off" placeholder="10.10.0.14"></label>{{ err("ip") }}</div>
+      <div class="field"><label>{{ _("Пароль root") }} <input type="password" name="password" required maxlength="1024" autocomplete="off"></label>
+        <div class="hint">{{ _("Используется один раз: консоль ставит на узел свой ключ SSH. Нигде не сохраняется.") }}</div>{{ err("password") }}</div>
+      <div class="field"><label>{{ _("Отпечаток ключа SSH с экрана узла") }} <input type="text" name="fingerprint" value="{{ (node_form.fingerprint or '')|data }}" maxlength="60" autocomplete="off" placeholder="SHA256:…"></label>
+        <div class="hint">{{ _("Строка «SSH ED25519» на экране узла. Пусто — консоль сначала покажет отпечаток по сети, пароль не отправит. Другой ключ по сети — узел не добавляется.") }}</div>{{ err("fingerprint") }}</div>
+      {% if node_clusters|length > 1 %}<div class="field"><label>{{ _("Кластер") }} <select name="cluster">{% for cl in node_clusters %}<option value="{{ cl|data }}"{% if cl == (node_form.cluster or home_cluster) %} selected{% endif %}>{{ cl }}</option>{% endfor %}</select></label>{{ err("cluster") }}</div>{% endif %}
+    </div>
+    <div class="actions"><button class="primary"{% if busy %} disabled{% endif %}>{{ _("Подключить узел") }}</button>
+      <span class="small muted">{{ _('Сервер без ОС — <a href="/provision">автопилот</a> (PXE или BMC). Все параметры площадки — <a href="/wizard">мастер развёртывания</a>.') }}</span></div>
+  </form>
+</details>
+
+{# --- 2. networks ------------------------------------------------------------------------------------------------ #}
+<details class="card" id="network"{% if cards.network.state != "done" or card == "network" %} open{% endif %}>
+  <summary><h2>{{ _("2. Сети {state}", state=state(cards.network)) }}</h2></summary>
+  {% for n in net.notes %}<div class="msg warn">{{ n }}</div>{% endfor %}
+  {% if net.ports %}<div class="tablewrap"><table>
+    <thead><tr><th>{{ _("Порт") }}</th><th>{{ _("Скорость") }}</th><th>{{ _("Связь") }}</th><th>{{ _("Сейчас в") }}</th></tr></thead>
+    <tbody>{% for p in net.ports %}<tr><td>{{ p.name }}</td><td>{% if p.speed %}{{ _("{speed} Гбит/с", speed=num((p.speed / 1000)|round(1))) }}{% else %}—{% endif %}</td>
+      <td>{% if p.down %}{{ m.badge("warn", _("нет на {down}", down=p.down|join(", "))) }}{% elif p.up %}{{ m.badge("ok", _("на всех узлах")) }}{% else %}—{% endif %}</td><td>{{ p.uses|join(", ") or "—" }}</td></tr>{% endfor %}</tbody>
+  </table></div>{% endif %}
+  <form method="post" action="/quickstart/network">{{ m.csrf_field(csrf) }}
+    <div class="formgrid">
+      <div class="field"><label>{{ _("Агрегат портов (bond) под vmbr0") }} <input type="text" name="bond" value="{{ net_form.bond|data }}" placeholder="nic2 nic3"></label>
+        <div class="hint">{{ _("Два порта со связью на всех узлах. Пусто — один порт ниже.") }}</div>{{ err("bond") }}</div>
+      <div class="field"><label>{{ _("Режим агрегата") }} <select name="mode">{% for v, t in [("active-backup", _("active-backup — без настройки коммутатора")), ("802.3ad", _("802.3ad (LACP) — нужен LAG на коммутаторе")), ("balance-alb", "balance-alb")] %}<option value="{{ v|data }}"{% if net_form.mode == v %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></label>{{ err("mode") }}</div>
+      <div class="field"><label>{{ _("Один порт") }} <input type="text" name="uplink" value="{{ net_form.uplink|data }}" placeholder="nic0"></label>{{ err("uplink") }}</div>
+      <div class="field"><label>MTU <input type="number" name="mtu" min="1280" max="9216" value="{{ net_form.mtu|data }}"></label>
+        <div class="hint">{{ _("9000 — если коммутаторы пропускают jumbo frames.") }}</div>{{ err("mtu") }}</div>
+      {% for k, t in [("ceph_public", _("Ceph — публичная сеть")), ("ceph_cluster", _("Ceph — сеть репликации")), ("migration", _("Миграция ВМ"))] %}
+      <div class="field"><label>{{ _("{value}: подсеть", value=t) }} <input type="text" name="{{ k|data }}_cidr" value="{{ net_form[k ~ '_cidr']|data }}" placeholder="10.20.0.0/24"></label>
+        <label>VLAN <input type="number" name="{{ k|data }}_vlan" min="2" max="4094" value="{{ net_form[k ~ '_vlan']|data }}"></label>{{ err(k ~ "_cidr") }}{{ err(k ~ "_vlan") }}</div>
+      {% endfor %}
+      <div class="field"><label>{{ _("VLAN виртуальных машин") }} <input type="text" name="vm_vlans" value="{{ net_form.vm_vlans|data }}" placeholder="100, 200-210"></label>
+        <div class="hint">{{ _("Станут сетями SDN для ВМ.") }}</div>{{ err("vm_vlans") }}</div>
+    </div>
+    <div class="actions"><button class="primary"{% if busy %} disabled{% endif %}>{{ _("Записать сети") }}</button></div>
+  </form>
+</details>
+
+{# --- 3. storage ------------------------------------------------------------------------------------------------ #}
+<details class="card" id="storage"{% if cards.storage.state != "done" %} open{% endif %}>
+  <summary><h2>{{ _("3. Хранилище {state}", state=state(cards.storage)) }}</h2></summary>
+  {% for n, e in disk_errors.items() %}<div class="msg warn">{{ _("{n}: диски не прочитаны ({e})", n=n, e=e) }}</div>{% endfor %}
+  {% if store.kind == "ceph" %}<p>{{ _("Предлагается <b>Ceph</b>: свободные диски от 100 ГБ на каждом узле, три копии данных — полезной ёмкости около <b>{gb}</b> из {gb2}.", gb=gb(store.usable), gb2=gb(store.raw)) }}</p>
+  {% else %}<p>{{ _("Предлагаются <b>локальные диски</b> каждого узла.") }}</p>{% endif %}
+  {% for n in store.notes %}<div class="msg info">{{ n }}</div>{% endfor %}
+  <div class="tablewrap"><table>
+    <thead><tr><th>{{ _("Узел") }}</th><th>{{ _("Свободные диски") }}</th></tr></thead>
+    <tbody>{% for n, ds in disks.items() %}<tr><td>{{ n }}</td><td class="small">{% for d in ds %}{{ d.dev }} {{ gb(d.size) }} {{ d.kind|upper }}{% if not loop.last %}; {% endif %}{% else %}—{% endfor %}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  <form method="post" action="/quickstart/storage">{{ m.csrf_field(csrf) }}
+    <label><input type="radio" name="kind" value="ceph"{% if store.kind == "ceph" %} checked{% else %} disabled{% endif %}> {{ _("Ceph на свободных дисках узлов") }}</label>
+    <label><input type="radio" name="kind" value="local"{% if store.kind != "ceph" %} checked{% endif %}> {{ _("Только локальные диски") }}</label>
+    <div class="actions"><button class="primary"{% if busy %} disabled{% endif %}>{{ _("Записать хранилище") }}</button>
+      <span class="small muted">{{ _('HostStore и СХД — <a href="/hoststore">HostStore SDS</a>, <a href="/san">СХД (SAN)</a>.') }}</span></div>
+  </form>
+</details>
+
+{# --- 4. HA and DRS ------------------------------------------------------------------------------------------------ #}
+<details class="card" id="ha"{% if cards.ha.state != "done" %} open{% endif %}>
+  <summary><h2>{{ _("4. HA и DRS {state}", state=state(cards.ha)) }}</h2></summary>
+  {% for n in ha.notes %}<div class="msg info">{{ n }}</div>{% endfor %}
+  <form method="post" action="/quickstart/ha">{{ m.csrf_field(csrf) }}
+    {% set ha_on = guests_ha if guests_ha is not none else ha.ha %}{% set drs_on = drs.enabled if drs.enabled is defined else ha.drs %}
+    <label><input type="checkbox" name="ha"{% if ha_on %} checked{% endif %}> {{ _("HA: ВМ перезапускаются на другом узле при отказе узла") }}</label>
+    <label><input type="checkbox" name="drs"{% if drs_on %} checked{% endif %}> {{ _("DRS: размещение и балансировка ВМ по узлам") }}</label>
+    <label>{{ _("Режим DRS") }} <select name="automation">{% for v, t in [("manual", _("рекомендации")), ("partial", _("размещение автоматически, переносы — по рекомендации")), ("full", _("автоматически"))] %}<option value="{{ v|data }}"{% if (drs.automation or ha.automation) == v %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></label>
+    <div class="actions"><button class="primary"{% if busy %} disabled{% endif %}>{{ _("Записать HA и DRS") }}</button></div>
+  </form>
+</details>
+
+<div class="card">
+  <div class="actions"><h2>{{ _("Применить") }}</h2><span class="spacer"></span>
+    {{ _('<a class="button" href="/site#versions">Версии seed</a>') }}
+    <form method="post" action="/quickstart/apply" class="inline">{{ m.csrf_field(csrf) }}<button class="primary"{% if busy %} disabled{% endif %}>{{ _("Применить: развернуть") }}</button></form></div>
+  <p class="small muted">{{ _("Развёртывание вводит новые узлы в кластер, настраивает сети (с откатом, если узел потерял связь), хранилище, HA и DRS — ход в «Заданиях».") }}</p>
+</div>
+{% endblock %}

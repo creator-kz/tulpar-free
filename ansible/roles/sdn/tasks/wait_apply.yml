@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# `pvesh set /cluster/sdn` returns the UPID of the cluster-wide task reloadnetworkall before the nodes are done: every
+# node reloads its interfaces (ifupdown2) and regenerates FRR in that task. Wait for it, then require success
+# (sdn_reload_must_succeed: false only where FRR cannot run, i.e. the userland test containers).
+- name: SDN | network reload task of the cluster
+  ansible.builtin.set_fact:
+    sdn_upid: "{{ sdn_apply_stdout | default('') | regex_search('UPID:\\S+') | default('', true) }}"
+
+- name: SDN | wait for the network reload on all nodes of the cluster
+  ansible.builtin.command:
+    argv: [pvesh, get, "/nodes/{{ sdn_upid.split(':')[1] }}/tasks/{{ sdn_upid }}/status", --output-format, json]
+  register: sdn_task
+  until: (sdn_task.stdout | default('{}', true) | from_json).status | default('') == 'stopped'
+  retries: "{{ (sdn_reload_wait_s | int) // 5 }}"
+  delay: 5
+  changed_when: false
+  check_mode: false
+  when: sdn_upid | length > 0
+
+- name: SDN | network reload result
+  ansible.builtin.assert:
+    that:
+      - (sdn_task.stdout | from_json).exitstatus | default('') is match('^(OK|WARNINGS)')
+    fail_msg: >-
+      Применение SDN на узлах кластера завершилось ошибкой: {{ (sdn_task.stdout | from_json).exitstatus | default('?') }}.
+      Журнал задания: pvesh get /nodes/{{ sdn_upid.split(':')[1] }}/tasks/{{ sdn_upid }}/log
+    quiet: true
+  when:
+    - sdn_upid | length > 0
+    - sdn_reload_must_succeed | bool

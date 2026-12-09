@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Proxmox VE clusters (docs/STAGE1.md §4). Every cluster of the model is created on its head; the other
+# nodes join the head of their own cluster in rounds: in round N the N-th node of every cluster joins, so
+# clusters proceed in parallel while a cluster never has two joins at the same time (tasks of a round
+# finish on all hosts before the next round starts). Any failure stops all rounds (any_errors_fatal).
+# A single cluster behaves as before: head (the controller) first, then the nodes one by one.
+- name: Cluster | create and join
+  hosts: "{{ 'evi_nodes' if tulpar.components.cluster.enabled else 'none' }}"
+  gather_facts: false
+  any_errors_fatal: true
+  tags: [cluster]
+  tasks:
+    - name: Cluster | this node in the model
+      ansible.builtin.include_role:
+        name: evi_cluster
+        tasks_from: facts
+
+    - name: Cluster | create on the cluster heads
+      ansible.builtin.include_role:
+        name: evi_cluster
+        tasks_from: create
+      when: evi_cluster_pos | int == 0
+
+    - name: Cluster | join the own head (round by round, one node per cluster)
+      ansible.builtin.include_role:
+        name: evi_cluster
+        tasks_from: join
+      loop: "{{ range(1, tulpar | tulpar_cluster_rounds) | list }}"
+      loop_control:
+        loop_var: cluster_round
+      when: evi_cluster_pos | int == cluster_round
+
+    - name: Cluster | corosync-qdevice on the nodes of clusters with a witness
+      ansible.builtin.include_role:
+        name: evi_cluster
+        tasks_from: qdevice_client
+      when: evi_cluster_def.qdevice is not none
+
+- name: Cluster | Ozek service account and API token
+  hosts: "{{ (tulpar | tulpar_cluster_hosts | join(',')) if tulpar.components.cluster.enabled else 'none' }}"
+  gather_facts: false
+  tags: [cluster]
+  tasks:
+    - name: Cluster | this head in the model
+      ansible.builtin.include_role:
+        name: evi_cluster
+        tasks_from: facts
+
+    - name: Cluster | user, role, token, CA copy and secret on the controller
+      ansible.builtin.include_role:
+        name: evi_cluster
+        tasks_from: token
+      when: not ansible_check_mode
+
+- name: Cluster | QDevice witnesses as inventory hosts
+  hosts: "{{ 'evi_controller' if tulpar.components.cluster.enabled and (tulpar | tulpar_qdevice_hosts | length > 0) else 'none' }}"
+  gather_facts: false
+  tags: [cluster]
+  tasks:
+    - name: QDevice | witness hosts (topology.qdevice)
+      ansible.builtin.add_host:
+        name: "{{ item }}"
+        groups: [tulpar_qnetd]
+        ansible_host: "{{ item }}"
+      loop: "{{ tulpar | tulpar_qdevice_hosts }}"
+      changed_when: false
+
+- name: Cluster | QDevice witness (corosync-qnetd)
+  hosts: "{{ 'tulpar_qnetd' if tulpar.components.cluster.enabled and (tulpar | tulpar_qdevice_hosts | length > 0) else 'none' }}"
+  gather_facts: false
+  tags: [cluster]
+  tasks:
+    - name: QDevice | prepare the witness
+      ansible.builtin.include_role:
+        name: evi_cluster
+        tasks_from: qnetd
+
+- name: Cluster | QDevice setup on the clusters with a witness
+  hosts: "{{ (tulpar | tulpar_cluster_hosts | join(',')) if tulpar.components.cluster.enabled else 'none' }}"
+  gather_facts: false
+  tags: [cluster]
+  tasks:
+    - name: Cluster | this head in the model
+      ansible.builtin.include_role:
+        name: evi_cluster
+        tasks_from: facts
+
+    - name: QDevice | evi cluster qdevice setup
+      ansible.builtin.include_role:
+        name: evi_cluster
+        tasks_from: qdevice
+      when:
+        - evi_cluster_def.qdevice is not none
+        - not ansible_check_mode

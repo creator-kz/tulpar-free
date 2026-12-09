@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Metrics platform (docs/STAGE6.md §1, docs/ru/METRICS.md): the TSDB (VictoriaMetrics) and vmauth on the replicas,
+# the cluster document in the pmxcfs of every cluster, the PVE metric server; the agents of the nodes configure
+# themselves from the document (`tulpar metrics tick`, every 30 s).
+metrics_model: "{{ tulpar.components.metrics }}"
+metrics_tsdb_nodes: "{{ metrics_model.tsdb_nodes }}"
+metrics_data_dir: "{{ metrics_model.data_dir }}"
+metrics_retention_days: "{{ metrics_model.retention_days }}"
+metrics_interval_s: "{{ metrics_model.interval_s }}"
+metrics_max_disk_pct: "{{ metrics_model.max_disk_pct }}"
+metrics_etc: /etc/tulpar-metrics
+metrics_user: _victoria-metrics
+metrics_tsdb_port: 8428
+metrics_vmauth_port: 8427
+metrics_vmauth_internal_port: 8426
+metrics_push_port: 8089
+metrics_node_ip: "{{ (tulpar.nodes | selectattr('name', 'equalto', inventory_hostname) | first).ip }}"
+metrics_site_ca_pem: "{{ tulpar_secrets.ca_cert_pem }}"
+metrics_site_ca_key: "{{ tulpar_secrets.ca_key_pem }}"
+metrics_agent_password: "{{ tulpar_secrets.metrics_agent_password }}"
+metrics_reader_password: "{{ tulpar_secrets.metrics_reader_password }}"
+metrics_tls_days: 825
+metrics_tls_renew_days: 30
+metrics_packages: [victoria-metrics, prometheus-node-exporter, prometheus-node-exporter-collectors,
+                   prometheus-frr-exporter, smartmontools, ipmitool, moreutils]

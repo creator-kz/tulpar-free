@@ -1,0 +1,45 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{# «О продукте» (docs/STAGE17.md §8): the edition, the licences, the components of this node by licence #}
+{% block content %}
+{{ m.header(_("О продукте"), _("Версия, редакция, лицензии и состав."), help) }}
+
+<div class="card"><h2>Tulpar VE {{ version }}</h2>
+<p>{{ _("Консоль Ozek {version}, Tulpar {tulpar_version}", version=version, tulpar_version=tulpar_version) }}{% if evi %}{{ _(", платформа EVI {evi}", evi=evi) }}{% endif %}.</p>
+<p>{{ _("Редакция: <strong>{edition}</strong>.", edition=edition) }}{% if mode %} {{ _("Лицензия:") }} <a href="/licence"><span class="badge {{ mode[0]|data }}">{{ mode[1] }}</span></a>.{% endif %}</p>
+{% if integrity.state == 'source' %}
+<p>{{ _("Целостность:") }} <span class="badge muted">{{ _("установка из исходников") }}</span> — {{ _("подписанного перечня файлов нет, проверять нечего.") }}</p>
+{% else %}
+<p>{{ _("Целостность пакетов:") }}
+{% if integrity.state == 'broken' %}<span class="badge crit">{{ _("нарушена") }}</span>{% else %}<span class="badge ok">{{ _("в порядке") }}</span>{% endif %}
+{{ _("(поставка {delivery}, сборка {build}", delivery=integrity.delivery, build=integrity.build) }}{% if integrity.lab %}{{ _(", лаборатория") }}{% endif %}).</p>
+{% if integrity.state == 'broken' %}<ul class="small">{% for p in integrity.problems %}<li>{{ p }}</li>{% endfor %}</ul>
+<p class="small">{{ _("Изменённый или пропавший файл восстанавливает переустановка пакета того же выпуска из его файла (ISO выпуска, зеркало обновлений консоли), посторонний файл удалите; проверка на узле — tulpar verify.") }}</p>{% endif %}
+{% endif %}
+</div>
+
+<div class="card"><h2>{{ _("Лицензии Tulpar") }}</h2>
+<ul>
+<li>{{ _("<strong>Открытое ядро</strong> (бесплатная редакция: виртуализация и базовый мониторинг) — Business Source License 1.1. Параметры: разрешено использование в работе на площадках не более {free_sockets} установленных процессорных сокетов; каждая версия через четыре года после выхода переходит на GNU GPL v3 или более позднюю. Файлы ядра помечены «SPDX-License-Identifier: BUSL-1.1».", free_sockets=free_sockets) }}</li>
+<li>{{ _("<strong>Закрытые модули</strong> (коммерческая редакция: HA, резервное копирование, DRS, ИИ, дежурство и каналы уведомлений, GSM, отчёты, VDI, HostStore SDS, автопилот серверов, обновления, сервисы данных и другие) — по лицензионному соглашению коммерческой редакции: лицензия на число сокетов и срок. Файлы помечены «LicenseRef-Tulpar-Commercial».") }}</li>
+</ul>
+<p class="small">{{ _("Лицензия каждого файла — в его первых строках; лицензии пакетов Tulpar — в /usr/share/doc/tulpar/copyright и /usr/share/doc/ozek/copyright.") }}</p>
+</div>
+
+<div class="card"><h2>{{ _("Платформа EVI и сторонние компоненты") }}</h2>
+<p>{{ _("EVI построена на открытом гипервизоре (лицензия GNU AGPL v3) и Debian; Tulpar работает с ними как отдельная программа — через их API и команды, не изменяя и не встраивая их код. Каждый пакет сохраняет свою лицензию; ниже — пакеты этого узла по семействам лицензий.") }}</p>
+<div class="tablewrap"><table><tr><th>{{ _("Семейство") }}</th><th>{{ _("Пакетов") }}</th></tr>
+{% for f in order %}<tr><td>{{ families[f] }}</td><td>{{ summary.families[f] }}</td></tr>{% endfor %}
+<tr><td><strong>{{ _("Всего") }}</strong></td><td><strong>{{ summary.total }}</strong></td></tr>
+</table></div>
+<p><a class="button" href="/about/sbom.json">{{ _("Скачать перечень состава (SBOM, CycloneDX)") }}</a></p>
+{% if copyleft %}<details><summary>{{ _("Пакеты с лицензиями копилефт ({copyleft})", copyleft=copyleft|length) }}</summary><div class="tablewrap"><table><tr><th>{{ _("Пакет") }}</th><th>{{ _("Версия") }}</th><th>{{ _("Лицензии") }}</th></tr>
+{% for c in copyleft %}<tr><td>{{ c.name }}</td><td>{{ c.version }}</td><td class="small">{{ c.licences|join(", ") }}</td></tr>{% endfor %}
+</table></div></details>{% endif %}
+</div>
+
+<div class="card"><h2>{{ _("Исходные тексты") }}</h2>
+<p>{{ _("Исходные тексты компонентов с лицензиями копилефт опубликованы их авторами (архивы исходных пакетов Debian — sources.debian.org, платформы гипервизора — её публичные репозитории). Кроме того, поставщик Tulpar в течение трёх лет после поставки этой версии предоставляет по письменному запросу полные соответствующие исходные тексты этих компонентов в той версии, что входит в образ, за плату, не превышающую стоимости их передачи. Запрос — поставщику, с номером версии ({version}).", version=version) }}</p>
+</div>
+{% endblock %}

@@ -1,0 +1,74 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% import "macros.html" as m %}
+<!doctype html>
+<html lang="{{ lang|data }}" data-theme="{{ theme|data }}" data-look="{{ (theme if theme != 'auto' else 'volume')|data }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title|t }} — Tulpar VE{% if SVC %} · {{ _("Сервисная консоль") }}{% endif %}</title>
+<script src="/ui/look.js"></script>
+<link rel="stylesheet" href="/ui/fonts.css">
+<link rel="stylesheet" href="/ui/ui.css">
+<link rel="stylesheet" href="/ui/themes.css">
+<script src="/ui/motion.js" defer></script>
+<link rel="icon" href="/favicon.ico" type="image/svg+xml">
+<script src="/ui/frame.js"></script>
+<script src="/ui/i18n.js"></script>
+{% set jt = js_texts(js_page or active) %}{% if jt %}<script type="application/json" id="ozek-i18n">{{ jt|tojson }}</script>{% endif %}
+{% if not SVC %}<script src="/ui/tabs.js" defer></script>{% endif %}
+<script src="/ui/ui.js" defer></script>
+<script src="/ui/charts.js" defer></script>
+{% if user %}{% if not SVC %}<script src="/ui/inv.js" defer></script>{% endif %}
+{% if csrf %}<meta name="csrf-token" content="{{ csrf|data }}">{% endif %}{% endif %}
+{% block head %}{% endblock %}
+</head>
+<body>
+<header class="top">
+  <a class="menu-toggle" href="#side" data-notab aria-controls="side" aria-expanded="false" title="{{ _('Разделы консоли') }}">☰ {{ _("Меню") }}</a>
+  <a class="brand" href="/" title="{{ _('Tulpar VE — консоль управления, версия {version}', version=version) }}"><img src="/ui/brand/tulpar-mark.svg" alt="" width="38" height="38">Tulpar <span class="ve">VE</span></a>
+  {% if SVC %}<span class="svc-mark">{{ _("Сервисная консоль") }}</span>{% endif %}
+  {% if chrome.mark and not SVC %}<a class="licence-mark mark-{{ chrome.mark.kind|data }}" href="/licence" title="{{ _('Площадка работает по такой лицензии') }}">{{ chrome.mark.text|t }}</a>{% endif %}
+  <span class="site" title="{{ _('Площадка') }}">{{ chrome.site|data or _("площадка ещё не описана") }}</span>
+  {% if chrome.controller and not SVC %}<a class="ctl-pill {{ ('ok' if chrome.controller.ready else 'warn')|data }}" href="/controllers" title="{{ _('Активный контроллер; резервных с репликой: {ready} из {total}', ready=chrome.controller.ready, total=chrome.controller.total) }}">{{ _("контроллер {node}", node=chrome.controller.active) }}</a>{% endif %}
+  {% if user and not SVC %}<a class="inv-toggle" href="#inv" data-notab aria-controls="inv" aria-expanded="false" title="{{ _('Инвентарь') }}"><svg class="ico" aria-hidden="true"><use href="/ui/icons.svg#view-hosts"></use></svg><span class="lbl">{{ _("Инвентарь") }}</span></a>
+  <form class="search" method="get" action="/search" role="search"><input type="search" name="q" value="{{ q|data if q is string else '' }}" maxlength="100" autocomplete="off" aria-label="{{ _('Поиск по объектам') }}" placeholder="{{ _('Поиск: имя, IP, MAC, метка') }}"></form>{% endif %}
+  <span class="spacer"></span>
+  {% if chrome.busy %}<a class="busy" href="/jobs/{{ chrome.busy.id|data }}" title="{{ _('Выполняется операция') }}">⏳ {{ chrome.busy.title|t }}</a>{% endif %}
+  {% if SVC %}<a class="other-console" href="{{ console_base|data }}/" target="_blank" rel="noopener" data-notab>{{ _("Консоль управления") }} ↗</a>{% endif %}
+  {% if user and guide_href %}<a class="guide-help" href="{{ guide_href|data }}" title="{{ _('Руководство администратора: эта страница') }}" aria-label="{{ _('Руководство администратора: эта страница') }}"{% if SVC %} target="_blank" rel="noopener" data-notab{% endif %}>?</a>{% endif %}
+  {% if user and can("view") and not SVC %}<a class="ask-ai" href="/ai/chat?from={{ ((path or '/')|urlencode)|data }}" title="{{ _('Спросить ИИ о платформе — с учётом этой страницы') }}">{{ _("Спросить ИИ") }}</a>{% endif %}
+  {% if not SVC %}<a class="alerts-pill {{ ('crit' if chrome.alerts_crit else ('warn' if chrome.alerts else 'ok'))|data }}" href="/alerts" title="{{ _('Активные оповещения') }}">{{ _("Оповещений нет") if not chrome.alerts else _("Оповещения: {n}", n=chrome.alerts) }}</a>{% endif %}
+  {% include "usermenu.html" %}
+</header>
+<div class="layout">
+<nav class="side" id="side" aria-label="{{ _('Разделы') }}">
+{% for group, items in NAV %}
+  <div class="grp">{{ _(group) }}</div>
+  {% for id, label, url in items %}
+  {% if id == 'service' %}{% if is_admin %}<a href="{{ svc_base|data }}/" target="_blank" rel="noopener" data-notab>{{ _(label) }} ↗</a>{% endif %}
+  {% elif (id != 'migration' or chrome.migrator) and (id != 'wizard' or not chrome.deployed) and can(nav_priv.get(id, 'view')) and (id not in nav_root or can_root(nav_priv.get(id, 'view'))) %}
+  <a href="{{ url|data }}"{% if id == active %} class="active" aria-current="page"{% endif %}>{{ _(label) }}{% if id == 'alerts' and chrome.alerts %} <b class="cnt {{ ('crit' if chrome.alerts_crit else 'warn')|data }}">{{ chrome.alerts }}</b>{% endif %}</a>
+  {% endif %}
+  {% endfor %}
+{% endfor %}
+  <div class="side-foot">{{ chrome.hostname }}</div>
+</nav>
+{% if user and not SVC %}
+<aside class="inv" id="inv" aria-label="{{ _('Инвентарь') }}">
+  <div class="inv-views" role="tablist" aria-label="{{ _('Виды инвентаря') }}">
+    {% for v, title, href in [("hosts", _("Узлы и кластеры"), "/nodes"), ("vms", _("ВМ и шаблоны"), "/guests"), ("storage", _("Хранилища"), "/storages"), ("network", _("Сети"), "/network")] %}<a role="tab" href="{{ href|data }}" data-view="{{ v|data }}" data-notab title="{{ title }}" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="/ui/icons.svg#view-{{ v|data }}"></use></svg><span class="lbl">{{ title }}</span></a>{% endfor %}
+  </div>
+  <ul class="tree" role="tree" aria-label="{{ _('Инвентарь') }}" data-empty="{{ _('Нет объектов') }}" data-wait="{{ _('Загрузка…') }}"></ul>
+</aside>
+{% endif %}
+<main id="main">
+{% if crumbs %}<nav class="crumbs" aria-label="{{ _('Путь') }}">{% for c in crumbs %}{% if not loop.first %}<span class="sep" aria-hidden="true">›</span>{% endif %}{% if c.href and not loop.last %}<a href="{{ c.href|data }}">{{ c.label }}</a>{% else %}<span{% if loop.last %} aria-current="page"{% endif %}>{{ c.label }}</span>{% endif %}{% endfor %}</nav>{% endif %}
+{% if chrome.licence and not SVC %}<a class="msg {{ chrome.licence.kind|data }} licence-banner" href="/licence" role="status">{{ chrome.licence.text|t }}</a>{% endif %}
+{% if chrome.integrity %}<a class="msg {{ chrome.integrity.kind|data }} integrity-banner" href="/about" role="alert">{{ chrome.integrity.text|t }}</a>{% endif %}
+{% for kind, text in flash %}<div class="msg {{ kind|data }}" role="status" data-flash>{{ text|t }}</div>{% endfor %}
+{% block content %}{% endblock %}
+</main>
+</div>
+{% if user and rec %}{% include "recent.html" %}{% endif %}
+</body>
+</html>

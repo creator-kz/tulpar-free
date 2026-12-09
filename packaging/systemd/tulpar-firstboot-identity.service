@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BUSL-1.1
+[Unit]
+Description=Tulpar first boot: assign node identity from the site seed
+Documentation=file:///usr/share/doc/tulpar/README.md
+DefaultDependencies=no
+After=local-fs.target systemd-tmpfiles-setup.service tulpar-firstboot-san.service
+Before=network-pre.target networking.service pve-cluster.service shutdown.target
+# the boot-from-SAN conversion reboots before identity: the reboot job must cancel this start job
+Conflicts=shutdown.target
+Wants=network-pre.target
+ConditionPathExists=!/var/lib/tulpar/.identity-done
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/tulpar firstboot identity
+StandardOutput=journal+console
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,97 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<p class="small"><a href="/hardware">{{ _("← Оборудование") }}</a></p>
+<div class="pagehead">
+  <h1>{{ _("Узел {name}", name=r.name) }}{% if r.problems %} {{ m.badge("warn", _("есть замечания")) }}{% endif %}</h1>
+  <p class="lead">{% if multi %}{{ _("Кластер {cluster},", cluster=r.cluster) }} {% endif %}{{ _("площадка {site}", site=r.site) }}{% if r.ip %}{{ _(", адрес {ip}", ip=r.ip) }}{% endif %}{% if r.controller %} {{ _("— контроллер Tulpar") }}{% endif %}.</p>
+  <p class="small">{{ _("Отчёт об оборудовании: {age} · отчёт СХД: {age2} ·", age=m.age(r.fresh), age2=m.age(r.fresh_san)) }} <a href="/san?node={{ r.name|data }}">{{ _("LUN узла") }}</a> · <a href="/tuning?cluster={{ r.cluster|data }}">{{ _("оптимизация") }}</a></p>
+</div>
+{% if r.cluster %}{% with ncluster=r.cluster, nname=r.name, tab="config" %}{% include "parts/node_tabs.html" %}{% endwith %}{% endif %}
+{% if not r.cluster_ok %}<div class="msg err">{{ _("Нет данных кластера «{cluster}»: {cluster_error}", cluster=r.cluster, cluster_error=r.cluster_error) }}</div>{% endif %}
+{% if hw %}
+{% for e in hw.errors %}<div class="msg warn">{{ _("Узел сообщил об ошибке сбора: {e}", e=e) }}</div>{% endfor %}
+{% if hw.missing or hw.firmware %}
+<div class="card" id="problems">
+  <h2>{{ _("Замечания") }}</h2>
+  {% for x in hw.missing %}<div class="msg warn"><b>{{ _('Нет драйвера: <span class="mono">{slot}</span> {name}', slot=x.slot, name=x.name) }}{% if x.ids %} [{{ x.ids }}]{% endif %}</b><div class="small">{{ x.hint }}</div></div>{% endfor %}
+  {% for x in hw.firmware %}<div class="msg warn"><b>{{ _("Ошибка загрузки микропрограммы") }}{% if x.driver %} ({{ x.driver }}{% if x.device %}, {{ x.device }}{% endif %}){% endif %}:</b> <span class="mono small">{{ x.text }}</span>{% if x.file %}<div class="small">{{ _('Файл микропрограммы: <span class="mono">{file}</span>', file=x.file) }}</div>{% endif %}<div class="small">{{ x.hint }}</div></div>{% endfor %}
+</div>
+{% endif %}
+{# 1.21.0 (docs/STAGE21.md §4): the server as its report says it #}
+<div class="card" id="chassis"><h2>{{ _("Корпус") }}</h2>{{ draw.chassis(r.name, hw, chassis_state) }}</div>
+<div class="cols">
+<div class="card" id="cpu">
+  <h2>{{ _("Процессор, память, NUMA") }}</h2>
+  <table class="kv">
+    <tr><th>{{ _("Процессор") }}</th><td>{{ hw.cpu.model or "—" }}{% if hw.cpu.vendor %} <span class="small muted">{{ hw.cpu.vendor }}</span>{% endif %}</td></tr>
+    <tr><th>{{ _("Сокетов / ядер / потоков") }}</th><td>{{ hw.cpu.sockets or "—" }} / {{ hw.cpu.cores or "—" }} / {{ hw.cpu.threads or "—" }}{% if hw.cpu.mhz %} {{ _('<span class="small muted">до {mhz} МГц</span>', mhz=hw.cpu.mhz) }}{% endif %}</td></tr>
+    <tr><th>{{ _("Оперативная память") }}</th><td>{{ hw.memory.total_bytes|bytes if hw.memory.total_bytes else "—" }}{% if hw.memory.dimms %} {{ _('<span class="small muted">модулей {dimms}</span>', dimms=hw.memory.dimms) }}{% endif %}</td></tr>
+    {% if hw.kernel %}<tr><th>{{ _("Ядро") }}</th><td class="mono small">{{ hw.kernel|kernel }}</td></tr>{% endif %}
+    <tr><th>{{ _("Узлы NUMA") }}</th><td>{% for n in hw.numa %}<div class="small">{{ _('узел {node}: CPU <span class="mono">{cpus}</span>', node=n.node, cpus=n.cpus or "—") }}{% if n.memory_bytes %}{{ _(", память {memory_bytes}", memory_bytes=n.memory_bytes|bytes) }}{% endif %}</div>{% else %}—{% endfor %}</td></tr>
+  </table>
+</div>
+<div class="card" id="ids">
+  <h2>{{ _("Идентификаторы для СХД") }}</h2>
+  <p class="small muted">{{ _("Передайте команде СХД для зонирования и маскирования LUN.") }}</p>
+  {% if hw.fc %}
+  <table><tr><th>{{ _("Порт") }}</th><th>WWPN</th><th>WWNN</th><th>{{ _("Состояние") }}</th><th>{{ _("Скорость") }}</th></tr>
+  {% for p in hw.fc %}<tr><td class="mono">{{ p.host }}</td><td><span class="mono">{{ p.wwpn or "—" }}</span> {{ m.copy(p.wwpn) }}{% if p.wwpn_raw and p.wwpn_raw != p.wwpn %}<div class="small mono muted">{{ p.wwpn_raw }}</div>{% endif %}</td>
+    <td><span class="mono small">{{ p.wwnn or "—" }}</span> {{ m.copy(p.wwnn) }}</td><td>{{ m.badge("online" if p.online else "warn", p.state) }}</td><td class="small">{{ p.speed or "—" }}</td></tr>{% endfor %}
+  </table>
+  {% if fc_all %}<div class="actions">{{ m.copy(fc_all, _("Копировать все WWPN узла")) }}</div>{% endif %}
+  {% else %}<p class="small muted">{{ _("Портов FC нет.") }}</p>{% endif %}
+  <table class="kv">
+    <tr><th>{{ _("IQN инициатора iSCSI") }}</th><td>{% if hw.iqn %}<span class="mono small">{{ hw.iqn }}</span> {{ m.copy(hw.iqn) }}{% else %}—{% endif %}</td></tr>
+    <tr><th>hostnqn NVMe</th><td>{% if hw.hostnqn %}<span class="mono small">{{ hw.hostnqn }}</span> {{ m.copy(hw.hostnqn) }}{% else %}—{% endif %}</td></tr>
+  </table>
+</div>
+</div>
+
+<div class="card" id="nics">
+  <h2>{{ _("Сетевые карты") }}</h2>
+  {% if hw.nics %}
+  <div class="tablewrap"><table>
+    <tr><th>{{ _("Интерфейс") }}</th><th>{{ _("Драйвер") }}</th><th>{{ _("Микропрограмма") }}</th><th>PCI</th><th>{{ _("Скорость") }}</th><th>{{ _("Кольцевые буферы RX / TX (макс.)") }}</th><th>MAC</th></tr>
+    {% for n in hw.nics %}<tr>
+      <td class="mono">{{ n.name }}{% if n.mtu %}<div class="small muted">MTU {{ n.mtu }}</div>{% endif %}</td>
+      <td>{{ n.driver or "—" }}{% if n.version %} <span class="small muted">{{ n.version }}</span>{% endif %}</td>
+      <td class="small mono">{{ n.firmware or "—" }}</td><td class="small mono">{{ n.bus or "—" }}</td>
+      <td>{% if n.link is sameas false %}{{ m.badge("warn", _("нет связи")) }}{% elif n.speed_mbps %}{{ num((n.speed_mbps / 1000)|round(1)) if n.speed_mbps >= 1000 else n.speed_mbps }} {{ _("Гбит/с") if n.speed_mbps >= 1000 else _("Мбит/с") }}{% else %}—{% endif %}</td>
+      <td class="small">{% if n.rings.rx or n.rings.tx %}{{ n.rings.rx or "—" }} / {{ n.rings.tx or "—" }} ({{ n.rings.rx_max or "—" }} / {{ n.rings.tx_max or "—" }}){% if n.rings_low %} {{ m.badge("warn", _("меньше максимума")) }}{% endif %}{% else %}—{% endif %}</td>
+      <td class="small mono">{{ n.mac or "—" }}</td>
+    </tr>{% endfor %}
+  </table></div>
+  {% else %}{{ m.empty(_("Отчёт не содержит сведений о сетевых картах.")) }}{% endif %}
+</div>
+
+<div class="card" id="pci">
+  <h2>{{ _("Устройства PCI") }}</h2>
+  {% if hw.pci %}
+  <div class="tablewrap"><table>
+    <tr><th>{{ _("Адрес") }}</th><th>{{ _("Класс") }}</th><th>{{ _("Устройство") }}</th><th>ID</th><th>{{ _("Драйвер") }}</th><th>{{ _("Модули ядра") }}</th></tr>
+    {% for p in hw.pci %}<tr{% if p.missing %} class="degraded"{% endif %}>
+      <td class="mono small nowrap">{{ p.slot }}</td><td class="small">{{ p.class or "—" }}{% if p.class_id %} <span class="mono muted">[{{ p.class_id }}]</span>{% endif %}</td>
+      <td class="small">{{ p.vendor }} {{ p.device }}</td><td class="mono small">{{ p.ids or "—" }}</td>
+      <td>{% if p.driver %}<span class="mono">{{ p.driver }}</span>{% elif p.missing %}{{ m.badge("warn", _("нет драйвера")) }}{% else %}<span class="muted small">{{ _("не нужен") }}</span>{% endif %}</td>
+      <td class="small mono">{{ p.modules|join(", ") or "—" }}</td>
+    </tr>{% endfor %}
+  </table></div>
+  {% else %}{{ m.empty(_("Отчёт не содержит списка устройств PCI.")) }}{% endif %}
+</div>
+
+{% if hw.disks %}
+<div class="card" id="disks">
+  <h2>{{ _("Диски") }}</h2>
+  <div class="tablewrap"><table>
+    <tr><th>{{ _("Диск") }}</th><th>{{ _("Модель") }}</th><th>{{ _("Размер") }}</th><th>{{ _("Тип") }}</th><th>{{ _("Транспорт") }}</th><th>{{ _("Планировщик") }}</th><th>WWN</th></tr>
+    {% for d in hw.disks %}<tr><td class="mono">{{ d.name }}</td><td class="small">{{ d.model or "—" }}</td><td class="nowrap">{{ d.size_bytes|bytes if d.size_bytes else "—" }}</td>
+      <td>{{ "HDD" if d.rotational else ("SSD/NVMe" if d.rotational is sameas false else "—") }}</td><td>{{ d.transport or "—" }}</td><td class="mono small">{{ d.scheduler or "—" }}</td><td class="mono small">{{ d.wwn or "—" }}</td></tr>{% endfor %}
+  </table></div>
+</div>
+{% endif %}
+{% else %}
+<div class="card">{{ m.empty(_("Узел ещё не прислал отчёт об оборудовании (служба tulpar-node-report.timer не установлена или ещё не запускалась).")) if r.cluster_ok else m.empty(_("Нет данных кластера.")) }}</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# MON and/or MGR on this node, as placed for its cluster (cluster.ceph.mons / mgrs; before stage 1:
+# components.ceph — every MON host also runs a MGR).
+- name: Ceph | placement of this node's cluster
+  ansible.builtin.set_fact:
+    ceph_cl: "{{ tulpar | tulpar_cluster_of(inventory_hostname) }}"
+
+- name: Ceph | daemons enabled and running (re-enable after "disable")
+  ansible.builtin.systemd:
+    name: ceph.target
+    state: started
+    enabled: true
+  when: ceph_conf_exists | default(true)
+
+- name: Ceph | monitor present?
+  ansible.builtin.stat:
+    path: "/var/lib/ceph/mon/ceph-{{ inventory_hostname }}"
+  register: ceph_mon_dir
+
+- name: Ceph | create monitor
+  ansible.builtin.command: "pveceph mon create --mon-address {{ node.ceph_public_ip }}"
+  when:
+    - inventory_hostname in ceph_cl.ceph.mons
+    - not ceph_mon_dir.stat.exists
+  changed_when: true
+
+- name: Ceph | manager present?
+  ansible.builtin.stat:
+    path: "/var/lib/ceph/mgr/ceph-{{ inventory_hostname }}"
+  register: ceph_mgr_dir
+
+- name: Ceph | create manager
+  ansible.builtin.command: pveceph mgr create
+  when:
+    - inventory_hostname in ceph_cl.ceph.mgrs
+    - not ceph_mgr_dir.stat.exists
+  changed_when: true
+
+- name: Ceph | mgr modules enabled
+  ansible.builtin.command: ceph mgr module ls --format json
+  register: ceph_r_mgr_modules
+  changed_when: false
+  check_mode: false
+  when: inventory_hostname == ceph_cl.head
+
+- name: Ceph | metrics module (mgr prometheus on 127.0.0.1:9283, scraped by the metrics agent of the node)
+  ansible.builtin.command: "{{ item }}"
+  loop:
+    - ceph config set mgr mgr/prometheus/server_addr 127.0.0.1
+    - ceph mgr module enable prometheus
+  when:
+    - inventory_hostname == ceph_cl.head
+    - "'prometheus' not in ((ceph_r_mgr_modules.stdout | default('{}') | from_json).enabled_modules | default([]))"
+  changed_when: true
+
+- name: Ceph | single-node / lab settings
+  ansible.builtin.command: "ceph config set global {{ item.k }} {{ item.v }}"
+  loop:
+    - {k: mon_allow_pool_size_one, v: "true"}
+    - {k: osd_pool_default_size, v: "{{ ceph_cl.ceph.pools[0].size }}"}
+    - {k: osd_pool_default_min_size, v: "{{ ceph_cl.ceph.pools[0].min_size }}"}
+  when: ceph_cl.ceph.failure_domain == 'osd' and inventory_hostname == ceph_cl.head
+  changed_when: false

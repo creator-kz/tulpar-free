@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: BUSL-1.1
+[Unit]
+Description=Tulpar zero-touch deployment (controller of a seeded installation)
+After=network-online.target pve-cluster.service tulpar-firstboot-post.service
+Wants=network-online.target
+ConditionPathExists=/etc/tulpar/site.yaml
+ConditionPathExists=!/var/lib/tulpar/.deployed
+# Given up after three failed deployments or cancelled by a person: the deployment is theirs from the console.
+ConditionPathExists=!/var/lib/tulpar/.autodeploy-stopped
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/tulpar firstboot autodeploy
+Restart=on-failure
+RestartSec=120
+# 2 — given up or cancelled (tulpar/firstboot.py, AUTODEPLOY_STOPPED): not restarted.
+RestartPreventExitStatus=2
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

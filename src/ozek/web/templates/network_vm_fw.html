@@ -1,0 +1,38 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% import "parts/fw_macros.html" as fw with context %}
+{% block content %}
+{{ m.header(title, _("Межсетевой экран ВМ: параметры, правила, группы безопасности и наборы IP для фильтра адресов."), help, actions="guest:" ~ cluster ~ "/" ~ vmid) }}
+{% with tab="firewall" %}{% include "parts/guest_tabs.html" %}{% endwith %}
+<p class="small"><a href="/guests/{{ cluster|data }}/{{ vmid|data }}?tab=hardware">{{ _("← {name}: оборудование и сетевые адаптеры", name=name) }}</a> · <a href="/network/{{ cluster|data }}/firewall">{{ _("Межсетевой экран кластера") }}</a></p>
+{% for e in errors or [] %}<div class="msg warn">{{ _("API кластера: {e}", e=e) }}</div>{% endfor %}
+{% if not cluster_enabled %}<div class="msg warn">{{ _("Межсетевой экран кластера выключен — правила ВМ не действуют, пока его не включат (Сеть → Межсетевой экран; политика ACCEPT для узлов ничего не закрывает).") }}</div>{% endif %}
+{% if nofw %}<div class="msg info">{{ _("У адаптеров {nofw} межсетевой экран не включён — к их трафику правила ВМ не применяются (включается на странице ВМ, «Оборудование» → адаптер).", nofw=nofw|join(", ")) }}</div>{% endif %}
+{% set may = can("vm.config", cluster) %}
+
+<div class="card"><h2>{{ _("Параметры") }}</h2>
+  {% if may %}<form method="post" action="/guests/{{ cluster|data }}/{{ vmid|data }}/firewall/options">{{ m.csrf_field(csrf) }}
+    <div class="formgrid">
+      <div><label for="v-in">{{ _("Входящая политика") }}</label><select id="v-in" name="policy_in">{% for a in actions %}<option{% if (opts.policy_in or "DROP") == a %} selected{% endif %}>{{ a }}</option>{% endfor %}</select></div>
+      <div><label for="v-out">{{ _("Исходящая политика") }}</label><select id="v-out" name="policy_out">{% for a in actions %}<option{% if (opts.policy_out or "ACCEPT") == a %} selected{% endif %}>{{ a }}</option>{% endfor %}</select></div>
+    </div>
+    <label class="inline-chk"><input type="checkbox" name="enable" value="1"{% if opts.enable %} checked{% endif %}> {{ _("межсетевой экран ВМ включён") }}</label>
+    <label class="inline-chk"><input type="checkbox" name="ipfilter" value="1"{% if opts.ipfilter %} checked{% endif %}> {{ _("фильтр IP (только адреса наборов ipfilter-netN)") }}</label>
+    <label class="inline-chk"><input type="checkbox" name="macfilter" value="1"{% if opts.macfilter is none or opts.macfilter %} checked{% endif %}> {{ _("фильтр MAC") }}</label>
+    <label class="inline-chk"><input type="checkbox" name="dhcp" value="1"{% if opts.dhcp is none or opts.dhcp %} checked{% endif %}> DHCP</label>
+    <label class="inline-chk"><input type="checkbox" name="ndp" value="1"{% if opts.ndp is none or opts.ndp %} checked{% endif %}> NDP (IPv6)</label>
+    <label class="inline-chk"><input type="checkbox" name="radv" value="1"{% if opts.radv %} checked{% endif %}> {{ _("разрешить объявления маршрутизатора (RA)") }}</label>
+    <label class="inline-chk"><input type="checkbox" name="closed_ok" value="1"> {{ _("понимаю, входящие соединения будут закрыты") }}</label>
+    <div class="actions"><button class="primary">{{ _("Сохранить") }}</button></div>
+  </form>
+  {% else %}<table class="kv"><tr><th>{{ _("Состояние") }}</th><td>{{ _("включён") if opts.enable else _("выключен") }}</td></tr><tr><th>{{ _("Политика") }}</th><td>{{ _("вход {policy_in}, выход {policy_out}", policy_in=opts.policy_in or "DROP", policy_out=opts.policy_out or "ACCEPT") }}</td></tr></table>{% endif %}
+</div>
+
+<div class="card"><h2>{{ _("Правила") }}</h2>
+  {{ fw.rules_table(rules, rules_base, csrf, "/guests/" ~ cluster ~ "/" ~ vmid ~ "/firewall", edit_rule.pos if edit_rule else None) }}
+  {% if may %}{{ fw.rule_form(edit_rule, rules_base, csrf, "vm", group_names, macros, refs, actions, log_levels, "/guests/" ~ cluster ~ "/" ~ vmid ~ "/firewall") }}{% endif %}
+</div>
+
+{{ fw.ipsets_card(ipsets, ipset, entries, "/guests/" ~ cluster ~ "/" ~ vmid ~ "/firewall/ipsets", "/guests/" ~ cluster ~ "/" ~ vmid ~ "/firewall", csrf, [], _("Набор ipfilter-net0 задаёт адреса, с которыми ВМ разрешено работать на адаптере net0 (при включённом фильтре IP).")) }}
+{% endblock %}

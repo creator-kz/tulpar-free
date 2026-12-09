@@ -1,0 +1,139 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Ceph removal.
+#   disable: detach Tulpar's Ceph storages from PVE and stop all Ceph daemons (data stays on OSDs;
+#            enabling again starts the daemons and re-attaches the storages).
+#   purge:   destroy CephFS, pools, OSDs (disks wiped), MDS/MGR/MON and purge the configuration.
+# Both modes refuse while any guest disk, template or backup lives on these storages.
+# One Ceph per PVE cluster: guard, detach and pool purge run on the head of every cluster with that
+# cluster's pools; any refusal stops the whole run before daemons are stopped anywhere (any_errors_fatal).
+- name: Ceph | guard and detach storages
+  hosts: "{{ (tulpar | tulpar_cluster_hosts | join(',')) if tulpar.components.cluster.enabled else 'evi_controller' }}"
+  gather_facts: false
+  any_errors_fatal: true
+  tags: [ceph]
+  vars:
+    ceph_rm_ceph: "{{ (tulpar | tulpar_cluster_of(inventory_hostname)).ceph }}"
+    ceph_rm_storages: >-
+      {{ (ceph_rm_ceph.pools | selectattr('application', 'equalto', 'rbd') | map(attribute='storage_id') | list)
+         + (ceph_rm_ceph | tulpar_ceph_profile_extra | map(attribute='storage_id') | list)
+         + ([ceph_rm_ceph.cephfs.storage_id] if ceph_rm_ceph.cephfs.enabled else []) }}
+  tasks:
+    - name: Ceph remove | guest volumes on Ceph storages
+      ansible.builtin.shell: >-
+        set -o pipefail;
+        grep -lE '({{ ceph_rm_storages | join('|') }}):' /etc/pve/nodes/*/qemu-server/*.conf
+        /etc/pve/nodes/*/lxc/*.conf 2>/dev/null || true
+      args:
+        executable: /bin/bash
+      register: ceph_rm_users
+      changed_when: false
+
+    - name: Ceph remove | refuse while storages are in use
+      ansible.builtin.assert:
+        that:
+          - ceph_rm_users.stdout_lines | length == 0
+        fail_msg: >-
+          На хранилищах Ceph есть диски ВМ: {{ ceph_rm_users.stdout_lines | map('basename') | join(', ') }}.
+          Перенесите их (Move disk / миграция) и повторите.
+        quiet: true
+
+    - name: Ceph remove | content left on CephFS (ISO, templates, backups)
+      ansible.builtin.command: "pvesm list {{ tulpar.components.ceph.cephfs.storage_id }}"
+      register: ceph_rm_fs_content
+      changed_when: false
+      failed_when: false
+      when: tulpar.components.ceph.cephfs.enabled
+
+    - name: Ceph remove | refuse to purge a CephFS with content
+      ansible.builtin.assert:
+        that:
+          - (ceph_rm_fs_content.stdout_lines | default([]) | length) <= 1
+        fail_msg: "На CephFS остались файлы (ISO, шаблоны, резервные копии) — перенесите их перед полным удалением"
+        quiet: true
+      when: tulpar_remove_mode | default('disable') == 'purge' and tulpar.components.ceph.cephfs.enabled
+
+    - name: Ceph remove | detach EVI storages
+      pve_object: {path: /storage, id_key: storage, id: "{{ item }}", state: absent}
+      loop: "{{ ceph_rm_storages }}"
+
+- name: Ceph | stop daemons (disable)
+  hosts: "{{ 'evi_nodes' if (tulpar_remove_mode | default('disable')) == 'disable' else 'none' }}"
+  gather_facts: false
+  tags: [ceph]
+  tasks:
+    - name: Ceph remove | stop and disable ceph.target
+      ansible.builtin.systemd:
+        name: ceph.target
+        state: stopped
+        enabled: false
+      failed_when: false
+
+- name: Ceph | purge
+  hosts: >-
+    {{ ((tulpar | tulpar_cluster_hosts | join(',')) if tulpar.components.cluster.enabled else 'evi_controller')
+       if (tulpar_remove_mode | default('disable')) == 'purge' else 'none' }}
+  gather_facts: false
+  tags: [ceph]
+  vars:
+    ceph_rm_ceph: "{{ (tulpar | tulpar_cluster_of(inventory_hostname)).ceph }}"
+  tasks:
+    - name: Ceph purge | allow pool deletion
+      ansible.builtin.command: ceph config set mon mon_allow_pool_delete true
+      changed_when: true
+      failed_when: false
+
+    - name: Ceph purge | destroy CephFS with its pools
+      ansible.builtin.command: "pveceph fs destroy {{ tulpar.components.ceph.cephfs.name }} --remove-pools 1 --remove-storages 1"
+      when: tulpar.components.ceph.cephfs.enabled
+      register: ceph_purge_fs
+      changed_when: ceph_purge_fs.rc == 0
+      failed_when: false
+
+    - name: Ceph purge | destroy pools (with vm-bulk of the Ceph profile, if it was created)
+      ansible.builtin.command: "pveceph pool destroy {{ item.name }} --force 1"
+      loop: "{{ ceph_rm_ceph.pools + (ceph_rm_ceph | tulpar_ceph_profile_extra) }}"
+      loop_control: {label: "{{ item.name }}"}
+      register: ceph_purge_pools
+      changed_when: ceph_purge_pools.rc == 0
+      failed_when: false
+
+- name: Ceph | purge daemons and disks on every node
+  hosts: "{{ 'evi_nodes' if (tulpar_remove_mode | default('disable')) == 'purge' else 'none' }}"
+  gather_facts: false
+  serial: 1
+  tags: [ceph]
+  tasks:
+    - name: Ceph purge | OSDs on this node
+      ansible.builtin.shell: >-
+        set -o pipefail;
+        ceph osd ls-tree {{ inventory_hostname }} 2>/dev/null || true
+      args:
+        executable: /bin/bash
+      register: ceph_purge_osds
+      changed_when: false
+
+    - name: Ceph purge | out, stop and destroy OSDs (wipes disks)
+      ansible.builtin.shell: >-
+        set -o pipefail;
+        ceph osd out {{ item }} && systemctl stop ceph-osd@{{ item }} && pveceph osd destroy {{ item }} --cleanup 1
+      args:
+        executable: /bin/bash
+      loop: "{{ ceph_purge_osds.stdout_lines }}"
+      changed_when: true
+
+    - name: Ceph purge | MDS, MGR, MON on this node
+      ansible.builtin.command: "{{ item }}"
+      loop:
+        - "pveceph mds destroy {{ inventory_hostname }}"
+        - "pveceph mgr destroy {{ inventory_hostname }}"
+        - "pveceph mon destroy {{ inventory_hostname }}"
+      register: ceph_purge_daemons
+      changed_when: ceph_purge_daemons.rc == 0
+      failed_when: false
+
+    - name: Ceph purge | remove remaining configuration and data
+      ansible.builtin.command: pveceph purge --crash 1 --logs 1
+      register: ceph_purge_cfg
+      changed_when: ceph_purge_cfg.rc == 0
+      failed_when: false

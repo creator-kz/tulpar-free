@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Node log forwarding (docs/STAGE5.md §4, docs/ru/ACCESS.md §5): the syslog sinks of /etc/tulpar/security.yaml
+# with «nodes: true» receive the journal of every PVE node (PVE, Ceph, FRR, corosync, kernel) through rsyslog,
+# with a disk-assisted queue per sink (nothing is lost while the collector is down).
+log_forward_security_yaml: /etc/tulpar/security.yaml
+log_forward_conf: /etc/rsyslog.d/60-tulpar-forward.conf
+log_forward_ca_dir: /etc/tulpar/log-forward
+log_forward_queue_max: 1g          # per sink, on disk (/var/spool/rsyslog)
+log_forward_min_severity: info     # syslog severity forwarded (debug is not)

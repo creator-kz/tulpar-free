@@ -1,0 +1,308 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Read-only health/acceptance checks: Proxmox VE SDN (IDs SDN-NN) and the SDN fabric (FAB-NN, docs/STAGE3.md §5,
+# docs/ru/pmi/fabric.md). The SDN configuration is checked on the head of every PVE cluster against that cluster's
+# view of the model (tulpar_sdn_for, tulpar_fabric_for); the fabric's data plane on every node of a cluster with the
+# fabric from its own report (tulpar fabric status --json). FAB-07 (loopback ping) is functional.
+- name: Checks | SDN configuration
+  hosts: "{{ (tulpar | tulpar_cluster_hosts | join(',')) if tulpar.components.cluster.enabled else 'evi_controller' }}"
+  gather_facts: false
+  tags: [check, sdn]
+  vars:
+    chk_sdn: "{{ tulpar | tulpar_sdn_for(inventory_hostname) }}"
+    chk_fab: "{{ tulpar | tulpar_fabric_for(inventory_hostname) }}"
+  tasks:
+    - name: Checks | SDN fabric configuration  # noqa: ignore-errors
+      ignore_errors: true
+      when: chk_fab | length > 0
+      block:
+        - name: Checks | fabric configuration and pending SDN changes
+          ansible.builtin.command: "pvesh get {{ item }} --output-format json"
+          loop:
+            - /cluster/sdn/fabrics/all
+            - /cluster/sdn/fabrics/all --pending 1
+            - /cluster/sdn/zones --pending 1
+            - /cluster/sdn/controllers --pending 1
+            - /cluster/sdn/vnets --pending 1
+          register: chk_fab_cfg
+          changed_when: false
+          check_mode: false
+
+        - name: CHECK FAB-01 | Конфигурация SDN с фабрикой применена, узлы фабрики есть для всех узлов кластера
+          ansible.builtin.assert:
+            that:
+              - chk_fab_cfg_bad | length == 0
+            success_msg: >-
+              фабрика {{ chk_fab.id }} ({{ chk_fab.protocol }}, {{ chk_fab.ip_prefix }}): узлов {{ chk_fab.nodes | length }}
+              ({{ chk_fab.nodes | map(attribute='node') | join(', ') }}), изменений, ожидающих применения, нет
+            fail_msg: "{{ chk_fab_cfg_bad | join('; ') }}"
+          vars:
+            chk_fab_cfg_bad: >-
+              {{ chk_fab | tulpar_fabric_config_problems(chk_fab_cfg.results[0].stdout, chk_fab_cfg.results[1].stdout,
+                 chk_fab_cfg.results[2].stdout, chk_fab_cfg.results[3].stdout, chk_fab_cfg.results[4].stdout) }}
+
+    - name: Checks | SDN  # noqa: ignore-errors
+      ignore_errors: true
+      block:
+        - name: Checks | SDN objects
+          ansible.builtin.command: "pvesh get /cluster/sdn/{{ item }} --output-format json"
+          loop: [zones, vnets]
+          register: chk_sdn_raw
+          changed_when: false
+          check_mode: false
+
+        - name: CHECK SDN-01 | Все зоны из seed присутствуют в EVI
+          ansible.builtin.assert:
+            that:
+              - chk_sdn.zones | map(attribute='id') | list | difference(chk_sdn_raw.results[0].stdout | from_json | map(attribute='zone') | list) | length == 0
+            success_msg: "зоны: {{ chk_sdn_raw.results[0].stdout | from_json | map(attribute='zone') | join(', ') }}"
+            fail_msg: >-
+              нет зон: {{ chk_sdn.zones | map(attribute='id') | list
+              | difference(chk_sdn_raw.results[0].stdout | from_json | map(attribute='zone') | list) | join(', ') }}
+
+        - name: CHECK SDN-02 | Все VNet из seed присутствуют с правильными тегами VLAN
+          ansible.builtin.assert:
+            that:
+              - chk_sdn.vnets | tulpar_vnet_mismatch(chk_sdn_raw.results[1].stdout | from_json) | length == 0
+            success_msg: "VNet: {{ chk_sdn.vnets | length }} шт., теги совпадают"
+            fail_msg: "расхождения: {{ chk_sdn.vnets | tulpar_vnet_mismatch(chk_sdn_raw.results[1].stdout | from_json) | join('; ') }}"
+
+        - name: Checks | subnets
+          ansible.builtin.command: "pvesh get /cluster/sdn/vnets/{{ item }}/subnets --output-format json"
+          loop: "{{ chk_sdn.subnets | map(attribute='vnet') | unique | list }}"
+          register: chk_sdn_sub
+          changed_when: false
+          check_mode: false
+          failed_when: false
+
+        - name: CHECK SDN-03 | Подсети и шлюзы соответствуют seed
+          ansible.builtin.assert:
+            that:
+              - chk_sdn.subnets | tulpar_subnet_mismatch(chk_sdn_sub.results | default([])) | length == 0
+            success_msg: "подсетей: {{ chk_sdn.subnets | length }}"
+            fail_msg: "{{ chk_sdn.subnets | tulpar_subnet_mismatch(chk_sdn_sub.results | default([])) | join('; ') }}"
+
+        - name: Checks | pending changes
+          ansible.builtin.command: pvesh get /cluster/sdn/vnets --pending 1 --output-format json
+          register: chk_sdn_pending
+          changed_when: false
+          check_mode: false
+
+        - name: CHECK SDN-04 | Нет неприменённых изменений SDN
+          ansible.builtin.assert:
+            that:
+              - chk_sdn_pending.stdout | from_json | selectattr('state', 'defined') | list | length == 0
+            success_msg: "конфигурация применена"
+            fail_msg: >-
+              ожидают применения: {{ chk_sdn_pending.stdout | from_json | selectattr('state', 'defined')
+              | map(attribute='vnet') | join(', ') }}
+
+        - name: CHECK SDN-05 | DNS-плагин подключён к зонам (интеграция с PowerDNS)
+          ansible.builtin.assert:
+            that:
+              - (chk_sdn_raw.results[0].stdout | from_json | selectattr('dns', 'defined')
+                 | selectattr('dns', 'equalto', chk_sdn.dns_plugin.id) | list | length) > 0
+            success_msg: "плагин {{ chk_sdn.dns_plugin.id }} подключён"
+            fail_msg: "DNS-плагин {{ chk_sdn.dns_plugin.id }} не подключён ни к одной зоне"
+          when: chk_sdn.dns_plugin is not none and tulpar.components.powerdns.enabled | bool
+
+    # IPAM-01 (the play on the controller below) judges the addresses over every cluster: each head reads its own
+    - name: Checks | guest configurations of the cluster for the IPAM (current, without snapshots)
+      ansible.builtin.shell: |
+        for f in /etc/pve/nodes/*/qemu-server/*.conf /etc/pve/nodes/*/lxc/*.conf; do
+          [ -e "$f" ] || continue
+          printf '### %s\n' "$f"
+          sed -n '/^\[/q;p' "$f"
+        done
+      args:
+        executable: /bin/bash
+      register: chk_ipam_conf
+      changed_when: false
+      check_mode: false
+      failed_when: false
+      when: >-
+        (((tulpar.components.sdn.fabric | default({}, true)).ipam | default({}, true)).segments | default([]))
+        | length > 0
+
+- name: Checks | SDN on every node
+  hosts: evi_nodes
+  gather_facts: false
+  tags: [check, sdn]
+  tasks:
+    - name: Checks | SDN node state  # noqa: ignore-errors
+      ignore_errors: true
+      block:
+        - name: Checks | zone status on this node
+          ansible.builtin.command: "pvesh get /nodes/{{ inventory_hostname }}/sdn/zones --output-format json"
+          register: chk_sdn_node
+          changed_when: false
+          check_mode: false
+
+        - name: CHECK SDN-06 | Зоны SDN доступны на узле
+          ansible.builtin.assert:
+            that:
+              - chk_sdn_node.stdout | from_json | rejectattr('status', 'equalto', 'available') | list | length == 0
+            success_msg: "{{ chk_sdn_node.stdout | from_json | map(attribute='zone') | join(', ') }}: available"
+            fail_msg: "{{ chk_sdn_node.stdout | from_json | rejectattr('status', 'equalto', 'available') | map(attribute='zone') | join(', ') }}"
+
+        - name: Checks | VNet interfaces
+          ansible.builtin.command: "ip -br link show {{ item.id }}"
+          loop: "{{ tulpar | tulpar_sdn_for(inventory_hostname) | tulpar_sdn_node_vnets(inventory_hostname) }}"
+          loop_control: {label: "{{ item.id }}"}
+          register: chk_sdn_links
+          changed_when: false
+          check_mode: false
+          failed_when: false
+
+        - name: CHECK SDN-07 | Мосты VNet созданы на узле
+          ansible.builtin.assert:
+            that:
+              - chk_sdn_links.results | rejectattr('rc', 'equalto', 0) | list | length == 0
+            success_msg: "мостов: {{ chk_sdn_links.results | length }}"
+            fail_msg: "нет мостов: {{ chk_sdn_links.results | rejectattr('rc', 'equalto', 0) | map(attribute='item.id') | join(', ') }}"
+
+# The fabric on every node of a cluster that has it: tunnels, BGP EVPN, VNIs, default route, MTU, loopback ping
+- name: Checks | SDN fabric on every node
+  hosts: evi_nodes
+  gather_facts: false
+  tags: [check, sdn]
+  vars:
+    chk_fab: "{{ tulpar | tulpar_fabric_for(inventory_hostname) }}"
+    chk_fab_me: "{{ chk_fab | tulpar_fabric_node(inventory_hostname) }}"
+    chk_fab_probe: "{{ chk_fab | tulpar_fabric_underlay_probe(inventory_hostname) }}"
+  tasks:
+    - name: Checks | SDN fabric of the node  # noqa: ignore-errors
+      ignore_errors: true
+      when: chk_fab | length > 0
+      block:
+        - name: Checks | fabric report of the node (tunnels, BGP, VNIs, default route)
+          ansible.builtin.command:
+            argv: [tulpar, fabric, status, --json]
+          register: chk_fab_raw
+          changed_when: false
+          check_mode: false
+          failed_when: chk_fab_raw.stdout is not match('^\{')
+
+        - name: Checks | links and the default route of the main table
+          ansible.builtin.command: "{{ item }}"
+          loop:
+            - ip -j link show
+            - ip -j route show default
+          register: chk_fab_ip
+          changed_when: false
+          check_mode: false
+
+        - name: Checks | underlay interface towards another node (WireGuard endpoint)
+          ansible.builtin.command:
+            argv: [ip, -j, route, get, "{{ chk_fab_probe }}"]
+          register: chk_fab_route
+          changed_when: false
+          check_mode: false
+          when: chk_fab.protocol == 'wireguard' and chk_fab_probe | length > 0
+
+        - name: CHECK FAB-02 | Туннели WireGuard работают, рукопожатие с каждым узлом не старше fabric_handshake_s
+          ansible.builtin.assert:
+            that:
+              - chk_fab_wg | length == 0
+            success_msg: "{{ chk_fab_raw.stdout | tulpar_fabric_wg_summary }}"
+            fail_msg: "{{ chk_fab_wg | join('; ') }}"
+          vars:
+            chk_fab_wg: >-
+              {{ chk_fab | tulpar_fabric_wg_problems(inventory_hostname, chk_fab_raw.stdout, fabric_handshake_s | default(300)) }}
+          when: chk_fab.protocol == 'wireguard' and (chk_fab | tulpar_fabric_peer_loopbacks(inventory_hostname)) | length > 0
+
+        - name: CHECK FAB-03 | Сеансы BGP EVPN установлены (Established) со всеми узлами фабрики
+          ansible.builtin.assert:
+            that:
+              - chk_fab_bgp | length == 0
+            success_msg: "{{ chk_fab_raw.stdout | tulpar_fabric_bgp_summary }}"
+            fail_msg: "{{ chk_fab_bgp | join('; ') }}"
+          vars:
+            chk_fab_bgp: "{{ chk_fab | tulpar_fabric_bgp_problems(inventory_hostname, chk_fab_raw.stdout) }}"
+          when: (chk_fab | tulpar_fabric_peer_loopbacks(inventory_hostname)) | length > 0
+
+        - name: CHECK FAB-04 | VNI всех VNet фабрики и L3 VNI зоны есть на узле
+          ansible.builtin.assert:
+            that:
+              - chk_fab_vni | length == 0
+            success_msg: >-
+              VNI: {{ (chk_fab.vnets | map(attribute='vni') | map('string') | list + [chk_fab.vrf_vxlan ~ ' (L3)']
+              + (chk_fab.tenants | default([]) | map(attribute='vrf_vxlan') | map('string')
+                 | map('regex_replace', '$', ' (L3)') | list)) | join(', ') }}
+            fail_msg: "{{ chk_fab_vni | join('; ') }}"
+          vars:
+            chk_fab_vni: "{{ chk_fab | tulpar_fabric_vni_problems(inventory_hostname, chk_fab_raw.stdout) }}"
+
+        - name: CHECK FAB-05 | Маршрут по умолчанию через выходные узлы (на выходных узлах — в основной таблице)
+          ansible.builtin.assert:
+            that:
+              - chk_fab_rt | length == 0
+            success_msg: >-
+              {{ ('выходной узел: маршрут по умолчанию в основной таблице есть'
+                  ~ ('; ответы через другие выходные узлы проходят (rp_filter 0 на vrfbr_' ~ chk_fab.zone ~ ')'
+                     if chk_fab.exit_nodes | length > 1 else '')) if inventory_hostname in chk_fab.exit_nodes
+                 else 'маршрут по умолчанию в ' ~ chk_fab.vrf ~ ' через ' ~ ((chk_fab_raw.stdout | from_json).default_route.nexthops
+                 | default([]) | join(', ')) }}
+            fail_msg: "{{ chk_fab_rt | join('; ') }}"
+          vars:
+            chk_fab_rt: >-
+              {{ chk_fab | tulpar_fabric_route_problems(inventory_hostname, chk_fab_raw.stdout, chk_fab_ip.results[1].stdout) }}
+          when: chk_fab.exit_nodes | length > 0
+
+        - name: CHECK FAB-06 | MTU VNet не больше MTU подложки за вычетом накладных расходов
+          ansible.builtin.assert:
+            that:
+              - chk_fab_mtu | length == 0
+            success_msg: "{{ chk_fab | tulpar_fabric_mtu_summary(chk_fab_ip.results[0].stdout) }}"
+            fail_msg: "{{ chk_fab_mtu | join('; ') }}"
+          vars:
+            chk_fab_mtu: >-
+              {{ chk_fab | tulpar_fabric_mtu_problems(inventory_hostname, chk_fab_ip.results[0].stdout,
+                 chk_fab_route.stdout | default('[]')) }}
+
+        - name: Checks | loopback ping to the other nodes of the fabric (functional)
+          ansible.builtin.command:
+            argv: [ping, -c, "3", -W, "2", -I, "{{ chk_fab_me.ip }}", "{{ item.ip }}"]
+          loop: "{{ chk_fab | tulpar_fabric_peer_loopbacks(inventory_hostname) }}"
+          loop_control: {label: "{{ item.node }} {{ item.ip }}"}
+          register: chk_fab_ping
+          changed_when: false
+          check_mode: false
+          failed_when: false
+          when: tulpar_check_functional | default(false) | bool and (chk_fab | tulpar_fabric_peer_loopbacks(inventory_hostname)) | length > 0
+
+        - name: CHECK FAB-07 | Функциональная проверка связности loopback с каждым узлом фабрики (ping -I)
+          ansible.builtin.assert:
+            that:
+              - chk_fab_ping.results | tulpar_fabric_ping_problems | length == 0
+            success_msg: >-
+              с {{ chk_fab_me.ip }} отвечают: {{ chk_fab | tulpar_fabric_peer_loopbacks(inventory_hostname)
+              | map(attribute='ip') | join(', ') }}
+            fail_msg: "{{ chk_fab_ping.results | tulpar_fabric_ping_problems | join('; ') }}"
+          when: tulpar_check_functional | default(false) | bool and (chk_fab | tulpar_fabric_peer_loopbacks(inventory_hostname)) | length > 0
+
+# The IPAM of the fabric (docs/ru/FABRIC.md §12): the static addresses of the guests in its segments over every
+# cluster (the heads read their clusters' configurations above). The segments' VNets, subnets and tenants' zones are
+# objects of the model: SDN-01…03 check them, FAB-04/05/06 the tenants' VRFs on the nodes.
+- name: Checks | IPAM of the SDN fabric
+  hosts: evi_controller
+  gather_facts: false
+  tags: [check, sdn]
+  vars:
+    chk_ipam: "{{ (tulpar.components.sdn.fabric | default({}, true)).ipam | default({}, true) }}"
+    chk_ipam_heads: >-
+      {{ (tulpar | tulpar_cluster_hosts) if tulpar.components.cluster.enabled else groups['evi_controller'] }}
+  tasks:
+    - name: Checks | IPAM  # noqa: ignore-errors
+      ignore_errors: true
+      when: (chk_ipam.segments | default([])) | length > 0
+      block:
+        - name: CHECK IPAM-01 | Адреса ВМ в сегментах IPAM — внутри сегмента, не шлюз, без повторов, без чужих закреплений
+          ansible.builtin.assert:
+            that:
+              - chk_ipam_bad | length == 0
+            success_msg: "{{ chk_ipam | tulpar_ipam_address_summary(chk_ipam_dumps) }}"
+            fail_msg: "{{ chk_ipam_bad | join('; ') }}"
+          vars:
+            chk_ipam_dumps: "{{ chk_ipam_heads | tulpar_ipam_dumps(hostvars) }}"
+            chk_ipam_bad: "{{ chk_ipam | tulpar_ipam_address_problems(chk_ipam_dumps) }}"

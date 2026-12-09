@@ -1,0 +1,24 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{# groups of panels (SVG charts) and tables of a metrics page — views/metrics.py #}
+{% for gname, items in groups %}
+<h2 class="grouphead">{{ gname or _("Прочее") }}</h2>
+<div class="cols">
+{% for it in items %}
+{% if it.kind == "table" %}
+<div class="card"><h3>{{ it.title }}</h3>
+{% if it.error %}<div class="msg warn">{{ _("Запрос не выполнен: {error}", error=it.error) }}</div>{% endif %}
+{% if it.rows %}<div class="tablewrap"><table><tr><th>{{ it.key_title }}</th>{% for c in it.columns %}<th>{{ c }}</th>{% endfor %}</tr>
+{% for r in it.rows %}<tr><td class="mono">{% if r.href %}<a href="{{ r.href|data }}">{{ r.key }}</a>{% else %}{{ r.key }}{% endif %}</td>{% for text, state in r.cells %}<td>{% if state in ("ok", "warn", "crit") %}<span class="badge {{ state|data }}">{{ text }}</span>{% elif state == "muted" %}<span class="muted">{{ text }}</span>{% else %}{{ text }}{% endif %}</td>{% endfor %}</tr>{% endfor %}
+</table></div>{% if it.rows|length >= 500 %}<p class="small muted">{{ _("Показаны первые 500 строк.") }}</p>{% endif %}{% endif %}
+</div>
+{% else %}
+<div class="card"><h3>{{ it.title }}</h3>
+{% if it.help %}<p class="small muted">{{ it.help }}</p>{% endif %}
+{% if it.error %}<div class="msg warn">{{ _("Запрос не выполнен: {error}", error=it.error) }}</div>
+{% elif it.svg %}{{ it.svg }}{% if it.total > it.shown %}<p class="small muted">{{ _("Показаны {shown} рядов из {total} — с наибольшими значениями.", shown=it.shown, total=it.total) }}</p>{% endif %}
+{% else %}{{ m.empty(_("За выбранный период данных нет.")) }}{% endif %}
+</div>
+{% endif %}
+{% endfor %}
+</div>
+{% endfor %}

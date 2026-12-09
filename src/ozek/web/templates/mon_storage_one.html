@@ -1,0 +1,18 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<p class="small"><a href="/monitoring/storage">{{ _("← Хранилища") }}</a></p>
+{{ m.header(_("Хранилище {storage}", storage=(s.storage or s.id)), None, None, actions=("storage:" ~ place.cluster ~ "/" ~ place.node ~ "/" ~ place.storage) if place else None) }}
+{% if place %}{% with scluster=place.cluster, snode=place.node, ssid=place.storage, tab="monitor" %}{% include "parts/storage_tabs.html" %}{% endwith %}{% endif %}
+{{ m.ranges(rng, "/monitoring/storage/" ~ s.id) }}
+<div class="card"><table class="kv">
+<tr><th>{{ _("Узел") }}</th><td>{{ _("общее для всех узлов") if s.shared else s.node }}</td></tr>
+<tr><th>{{ _("Тип") }}</th><td>{{ s.type }}</td></tr>
+<tr><th>{{ _("Состояние") }}</th><td>{{ m.badge(s.status or "unknown") }}</td></tr>
+<tr><th>{{ _("Заполнение") }}</th><td>{{ m.meter(s.used_pct, th.storage_warn_pct, th.storage_crit_pct, _("{used_pct} · {used} из {total}", used_pct=(s.used_pct|pct), used=(s.used|bytes), total=(s.total|bytes))) }}</td></tr>
+{% if forecast %}<tr><th>{{ _("Рост за сутки (14 дней)") }}</th><td>{{ _("{value} п.п. · {growth_bytes_per_day}", value="%+.2f"|format(forecast.growth_pct_per_day), growth_bytes_per_day=forecast.growth_bytes_per_day|bytes) }}</td></tr>
+<tr><th>{{ _("Прогноз") }}</th><td>{% for thr, eta in forecast.eta.items() %}{{ thr }}% — {% if not eta %}{{ _("не ожидается") }}{% elif eta <= now_ts %}{{ _("уже достигнут") }}{% else %}{{ eta|ts("%d.%m.%Y") }}{% endif %}{% if not loop.last %}; {% endif %}{% endfor %}</td></tr>{% endif %}
+</table></div>
+<div class="card"><h3>{{ _("Заполнение, %") }}</h3>{{ used }}</div>
+{% endblock %}

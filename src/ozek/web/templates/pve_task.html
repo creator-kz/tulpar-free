@@ -1,0 +1,9 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<p class="small"><a href="{{ (back or '/tasks')|data }}">← {{ _("Назад") if back else _("Задачи") }}</a></p>
+{{ m.header(_("Задача: {type}", type=(st.type|task)), _("Кластер {cluster}, узел {node}{object}, пользователь {user}.", cluster=cluster, node=node, object=(_(", объект {object}", object=object) if object else ""), user=(st.user or "—"))) }}
+{% include "pve_task_log.html" %}
+{% if running %}<form method="post" action="/tasks/{{ cluster|data }}/{{ node|data }}/{{ upid_q|data }}/stop" class="card" data-confirm="{{ _('Остановить задачу?') }}">{{ m.csrf_field(csrf) }}<button class="danger">{{ _("Остановить задачу") }}</button></form>{% endif %}
+{% endblock %}

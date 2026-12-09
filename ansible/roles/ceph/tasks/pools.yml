@@ -1,0 +1,132 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# On the head of every cluster: CRUSH rules, pools, PVE storages and CephFS of that cluster's Ceph.
+# Settings: tulpar_clusters(...).ceph = components.ceph + the cluster's placement (pools with sizes and
+# crush_rule). failure_domain datacenter: one CRUSH bucket per site with its hosts (crush.yml), rules
+# replicated_site[_<class>], every Tulpar pool on them (site_rules.yml).
+# Ceph profile (docs/STAGE2.md §5, docs/ru/TUNING.md), after the OSDs exist: pools by device class
+# (tulpar_ceph_profile: HDD + one fast class and the default pool list → vm on the fast class, vm-bulk on hdd; the
+# CephFS and .mgr pools follow, so the PG autoscaler sees no overlapping CRUSH roots), the bulk flag on the main RBD
+# pool(s), osd_memory_target per host (memory.yml).
+- name: Ceph | settings of this cluster
+  ansible.builtin.set_fact:
+    ceph_cl: "{{ tulpar | tulpar_cluster_of(inventory_hostname) }}"
+
+- name: Ceph | wait for OSDs up
+  ansible.builtin.command: ceph osd stat -f json
+  register: ceph_osd_stat
+  until: >-
+    (ceph_osd_stat.stdout | from_json).num_osds | int > 0 and
+    (ceph_osd_stat.stdout | from_json).num_up_osds == (ceph_osd_stat.stdout | from_json).num_osds
+  retries: "{{ ceph_osd_wait_retries }}"
+  delay: 5
+  changed_when: false
+
+- name: Ceph | site-aware CRUSH layout (datacenter bucket per site)
+  ansible.builtin.include_tasks: crush.yml
+  when: ceph_cl.ceph.failure_domain == 'datacenter'
+
+- name: Ceph | existing pools, rules and OSDs
+  ansible.builtin.command: "{{ item }}"
+  loop: [ceph osd pool ls detail -f json, ceph osd crush rule dump -f json, ceph osd tree -f json]
+  register: ceph_ls
+  changed_when: false
+
+- name: Ceph | facts
+  ansible.builtin.set_fact:
+    ceph_pools_have: "{{ ceph_ls.results[0].stdout | from_json | map(attribute='pool_name') | list }}"
+    ceph_rules_have: "{{ ceph_ls.results[1].stdout | from_json | map(attribute='rule_name') | list }}"
+    ceph_fd: "{{ ceph_cl.ceph.failure_domain }}"
+    ceph_eff: >-
+      {{ ceph_cl.ceph | tulpar_ceph_profile(ceph_ls.results[2].stdout | from_json, ceph_ls.results[0].stdout | from_json,
+                                             ceph_ls.results[1].stdout | from_json) }}
+
+- name: Ceph | pools of the profile
+  ansible.builtin.debug:
+    msg: "{{ [ceph_eff.profile_text] + ceph_eff.profile_warnings }}"
+
+- name: Ceph | crush rules per device class / failure domain
+  ansible.builtin.command: >-
+    ceph osd crush rule create-replicated {{ item.rule }} {{ item.root }} {{ item.type }} {{ item.cls }}
+  loop: "{{ ceph_eff.rules }}"
+  when: item.rule not in ceph_rules_have
+  changed_when: true
+
+- name: Ceph | create pools
+  ansible.builtin.command:
+    argv: >-
+      {{ ['pveceph', 'pool', 'create', item.name, '--size', item.size | string, '--min_size', item.min_size | string,
+          '--application', item.application, '--pg_autoscale_mode', 'on', '--add_storages', '0']
+         + (['--crush_rule', item.crush_rule] if item.crush_rule else [])
+         + (['--target_size_ratio', item.target_size_ratio | string] if item.target_size_ratio else []) }}
+  loop: "{{ ceph_eff.pools }}"
+  loop_control: {label: "{{ item.name }} size={{ item.size }}/{{ item.min_size }}"}
+  when: item.name not in ceph_pools_have
+  changed_when: true
+
+- name: Ceph | pool flags
+  ansible.builtin.command: ceph osd pool ls detail -f json
+  register: ceph_pools_detail
+  changed_when: false
+
+- name: Ceph | bulk flag on the main RBD pool(s) (the PG autoscaler sizes them for their full share at once)
+  ansible.builtin.command:
+    argv: [ceph, osd, pool, set, "{{ item }}", bulk, "true"]
+  loop: "{{ ceph_pools_detail.stdout | from_json | tulpar_ceph_bulk_changes(ceph_eff.bulk_pools) }}"
+  changed_when: true
+  when: ceph_bulk_main_pool | bool
+
+- name: Ceph | EVI RBD storages
+  pve_object:
+    path: /storage
+    id_key: storage
+    id: "{{ item.storage_id }}"
+    params:
+      type: rbd
+      pool: "{{ item.name }}"
+      content: "{{ item.content }}"
+      krbd: false
+    update_ignore: [type, pool]
+  loop: "{{ ceph_eff.pools | selectattr('application', 'equalto', 'rbd') | list }}"
+  loop_control: {label: "{{ item.storage_id }}"}
+
+- name: Ceph | CephFS
+  when: ceph_cl.ceph.cephfs.enabled
+  block:
+    - name: CephFS | existing filesystems
+      ansible.builtin.command: ceph fs ls -f json
+      register: ceph_fs_ls
+      changed_when: false
+
+    - name: CephFS | create
+      ansible.builtin.command:
+        argv: [pveceph, fs, create, --name, "{{ ceph_cl.ceph.cephfs.name }}", --pg_num, "32", --add-storage, "0"]
+      when: ceph_cl.ceph.cephfs.name not in (ceph_fs_ls.stdout | from_json | map(attribute='name') | list)
+      changed_when: true
+
+    - name: CephFS | EVI storage
+      pve_object:
+        path: /storage
+        id_key: storage
+        id: "{{ ceph_cl.ceph.cephfs.storage_id }}"
+        params:
+          type: cephfs
+          fs-name: "{{ ceph_cl.ceph.cephfs.name }}"
+          content: [iso, vztmpl, backup, snippets]
+        update_ignore: [type]
+
+- name: Ceph | Tulpar pools on the site / device class rules (CephFS and .mgr pools included)
+  ansible.builtin.include_tasks: site_rules.yml
+  when: ceph_cl.ceph.failure_domain == 'datacenter' or ceph_eff.by_class is not none
+
+- name: Ceph | osd_memory_target per host
+  ansible.builtin.include_tasks: memory.yml
+
+- name: Ceph | status
+  ansible.builtin.command: ceph -s
+  register: ceph_status
+  changed_when: false
+
+- name: Ceph | show status
+  ansible.builtin.debug:
+    msg: "{{ ceph_status.stdout_lines }}"

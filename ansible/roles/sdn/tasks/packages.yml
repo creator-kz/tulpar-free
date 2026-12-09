@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# runs on every PVE node
+- name: SDN | dnsmasq for DHCP in simple zones
+  ansible.builtin.apt:
+    name: dnsmasq
+    state: present
+  when: tulpar.components.sdn.zones | selectattr('dhcp', 'defined') | list | length > 0
+  register: sdn_dnsmasq
+
+- name: SDN | disable the default dnsmasq instance (EVI runs per-zone instances)  # noqa: no-handler
+  ansible.builtin.systemd:
+    name: dnsmasq
+    enabled: false
+    state: stopped
+  when: sdn_dnsmasq is changed
+
+- name: SDN | FRR for EVPN/BGP/IS-IS controllers
+  ansible.builtin.apt:
+    name: frr-pythontools
+    state: present
+  when: tulpar.components.sdn.controllers | length > 0 or (tulpar.components.sdn.zones | selectattr('type', 'equalto', 'evpn') | list | length > 0)
+
+- name: SDN | FRR runs on the nodes of a cluster with the SDN fabric (BGP EVPN and BFD; OpenFabric/OSPF)
+  ansible.builtin.systemd:
+    name: frr
+    enabled: true
+    state: started
+  when:
+    - sdn_frr_start | bool
+    - tulpar | tulpar_fabric_for(inventory_hostname) | length > 0
+
+- name: SDN | interfaces.d is sourced
+  ansible.builtin.lineinfile:
+    path: /etc/network/interfaces
+    line: source /etc/network/interfaces.d/*
+    state: present

@@ -1,0 +1,8 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{# «Лицензирование» (docs/STAGE21.md §5): the header and the tabs of the section #}
+{% import "macros.html" as m %}
+<div class="lic-head">
+{{ m.header(_("Лицензирование"), _("Редакция площадки, ключи лицензии, что они покрывают и когда заканчиваются."), help) }}
+<div class="lic-actions"><a class="button" href="/licence/reports">{{ _("Экспорт CSV") }}</a>{% if can_root("licence.manage") %} <a class="button primary" href="/licence/keys#upload">{{ _("Загрузить ключ") }}</a>{% endif %}</div>
+</div>
+<nav class="tabs lic-tabs" aria-label="{{ _('Разделы лицензирования') }}">{% for id, label, url in tabs %}<a href="{{ url|data }}"{% if id == tab %} class="active" aria-current="page"{% endif %}>{{ label }}{% if id == "keys" and st.licences %} <span class="count">{{ st.licences|length }}</span>{% elif id == "assets" and st.sockets_by_node %} <span class="count">{{ st.sockets_by_node|length }}</span>{% endif %}</a>{% endfor %}</nav>

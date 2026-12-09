@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+- name: Ceph | OSD devices disabled for this node
+  ansible.builtin.meta: end_host
+  when: node.ceph_osd_devices == 'none'
+
+- name: Ceph | daemons enabled and running on every node
+  ansible.builtin.systemd:
+    name: ceph.target
+    state: started
+    enabled: true
+
+- name: Ceph | find empty disks
+  ceph_disks:
+    devices: "{{ node.ceph_osd_devices if node.ceph_osd_devices != 'auto' else tulpar.components.ceph.osd.devices }}"
+    min_size_gb: "{{ tulpar.components.ceph.osd.min_size_gb }}"
+    include_rotational: "{{ tulpar.components.ceph.osd.include_rotational }}"
+    device_class: "{{ tulpar.components.ceph.osd.device_class }}"
+  register: ceph_disks_found
+
+- name: Ceph | report skipped disks
+  ansible.builtin.debug:
+    msg: "{{ ceph_disks_found.rejected | map(attribute='path') | zip(ceph_disks_found.rejected | map(attribute='reasons')) | list }}"
+  when: ceph_disks_found.rejected | length > 0
+
+# Ceph profile (docs/STAGE2.md §5): with components.ceph.osd.db_wal auto, HDD OSDs get their DB/WAL on the SSD/NVMe
+# of this node that are not OSDs themselves (db_size_percent of the HDD each; all HDDs or none — plain OSDs and a
+# warning when it does not fit). osd.db_device (explicit) and db_wal off keep the stage 1 behaviour.
+- name: Ceph | OSD plan of this node (DB/WAL of HDD OSDs)
+  ansible.builtin.set_fact:
+    ceph_osd_plan: "{{ ceph_disks_found | tulpar_ceph_osd_plan(tulpar.components.ceph.osd) }}"
+
+- name: Ceph | DB/WAL decision
+  ansible.builtin.debug:
+    msg: "{{ [ceph_osd_plan.text] + ceph_osd_plan.warnings }}"
+  when: ceph_osd_plan.osds | length > 0
+
+- name: Ceph | create OSDs
+  ansible.builtin.command:
+    argv: "{{ item.argv }}"
+  loop: "{{ ceph_osd_plan.osds }}"
+  loop_control: {label: "{{ item.label }}"}
+  changed_when: true

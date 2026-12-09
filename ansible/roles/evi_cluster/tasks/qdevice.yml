@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# QDevice of one cluster, on its head after all nodes joined: `pvecm qdevice setup <host>` once. The
+# resolver attaches the witness to even-sized clusters only; the configured node count is checked again
+# (odd: skipped with a warning unless evi_cluster_qdevice_force). corosync-qdevice is on every node
+# (qdevice_client.yml), the witness runs corosync-qnetd (qnetd.yml, inventory host = the witness address).
+- name: QDevice | corosync configuration
+  ansible.builtin.slurp:
+    src: /etc/pve/corosync.conf
+  register: evi_cluster_qd_raw
+
+- name: QDevice | current state
+  ansible.builtin.set_fact:
+    evi_cluster_qd_conf: "{{ evi_cluster_qd_raw.content | b64decode | tulpar_corosync }}"
+    evi_cluster_qd_host: "{{ evi_cluster_def.qdevice.host }}"
+
+- name: QDevice | already configured with another witness
+  ansible.builtin.fail:
+    msg: >-
+      Кластер {{ evi_cluster_def.name }} уже использует QDevice {{ evi_cluster_qd_conf.qdevice.host }}, а в seed указан
+      {{ evi_cluster_qd_host }}. Свидетель меняется вручную: на {{ inventory_hostname }} выполните «pvecm qdevice remove»
+      и повторите развёртывание кластера.
+  when:
+    - evi_cluster_qd_conf.qdevice is not none
+    - evi_cluster_qd_conf.qdevice.host != evi_cluster_qd_host
+
+- name: QDevice | odd number of nodes
+  ansible.builtin.debug:
+    msg: >-
+      ВНИМАНИЕ: в кластере {{ evi_cluster_def.name }} {{ evi_cluster_qd_conf.nodes | length }} узлов (нечётное число):
+      EVI поддерживает QDevice только при чётном числе узлов — QDevice не настраивается
+      (принудительно, алгоритм LMS: evi_cluster_qdevice_force=true).
+  when:
+    - evi_cluster_qd_conf.qdevice is none
+    - evi_cluster_qd_conf.nodes | length is odd
+    - not (evi_cluster_qdevice_force | bool)
+
+- name: QDevice | set up the witness
+  when:
+    - evi_cluster_qd_conf.qdevice is none
+    - (evi_cluster_qd_conf.nodes | length is even) or (evi_cluster_qdevice_force | bool)
+  block:
+    - name: QDevice | cluster status
+      ansible.builtin.command: pvesh get /cluster/status --output-format json
+      register: evi_cluster_qd_status
+      changed_when: false
+
+    - name: QDevice | all nodes online (evi cluster qdevice setup requires it)
+      ansible.builtin.assert:
+        that:
+          - evi_cluster_qd_offline | length == 0
+        fail_msg: >-
+          QDevice: в кластере {{ evi_cluster_def.name }} не в сети узлы {{ evi_cluster_qd_offline | join(', ') }} —
+          pvecm qdevice setup требует, чтобы все узлы были онлайн
+        quiet: true
+      vars:
+        evi_cluster_qd_offline: >-
+          {{ evi_cluster_qd_status.stdout | from_json | selectattr('type', 'equalto', 'node')
+             | rejectattr('online', 'equalto', 1) | map(attribute='name') | list }}
+
+    - name: QDevice | public keys of root on the head
+      ansible.builtin.slurp:
+        src: "{{ item }}"
+      loop:
+        - /root/.ssh/id_rsa.pub
+        - /root/.ssh/id_ed25519.pub
+      register: evi_cluster_qd_keys
+      failed_when: false
+
+    # pvecm qdevice setup copies certificates with ssh/scp as root (ssh-copy-id must not ask a password)
+    - name: QDevice | authorize the head on the witness
+      ansible.builtin.lineinfile:
+        path: /root/.ssh/authorized_keys
+        line: "{{ item.content | b64decode | trim }}"
+        create: true
+        mode: "0600"
+      loop: "{{ evi_cluster_qd_keys.results | selectattr('content', 'defined') | list }}"
+      loop_control:
+        label: "{{ item.item }}"
+      delegate_to: "{{ evi_cluster_qd_host }}"
+      throttle: 1
+
+    # read over Ansible's own (pinned) connection to the witness, never scanned from the network
+    - name: QDevice | host keys of the witness
+      ansible.builtin.shell: cat /etc/ssh/ssh_host_*_key.pub
+      register: evi_cluster_qd_hostkeys
+      changed_when: false
+      check_mode: false
+      delegate_to: "{{ evi_cluster_qd_host }}"
+
+    - name: QDevice | the head trusts the witness host keys
+      ansible.builtin.lineinfile:
+        path: /root/.ssh/known_hosts
+        line: "{{ evi_cluster_qd_host }} {{ item.split()[:2] | join(' ') }}"
+        create: true
+        mode: "0600"
+      loop: "{{ evi_cluster_qd_hostkeys.stdout_lines | select('match', '^(ssh-|ecdsa-)') | list }}"
+      loop_control:
+        label: "{{ item.split()[:1] | join }}"
+
+    # one cluster at a time: corosync-qnetd-certutil on the witness signs every cluster's certificate
+    - name: QDevice | evi cluster qdevice setup {{ evi_cluster_qd_host }}
+      ansible.builtin.command:
+        argv: "{{ ['pvecm', 'qdevice', 'setup', evi_cluster_qd_host] + (['--force'] if (evi_cluster_qd_conf.nodes | length is odd) else []) }}"
+      throttle: 1
+      changed_when: true
+
+    - name: QDevice | the cluster counts the QDevice vote
+      ansible.builtin.command: pvecm status
+      register: evi_cluster_qd_check
+      until: evi_cluster_qd_check.rc == 0 and (evi_cluster_qd_check.stdout is search('Qdevice'))
+      retries: 12
+      delay: 5
+      changed_when: false

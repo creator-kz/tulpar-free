@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+- name: Repos | list existing sources
+  ansible.builtin.find:
+    paths: /etc/apt/sources.list.d
+    patterns: "*.sources,*.list"
+  register: evi_base_sources
+
+- name: Repos | disable enterprise repositories (no subscription)
+  ansible.builtin.lineinfile:
+    path: "{{ item.path }}"
+    regexp: '^Enabled:'
+    line: 'Enabled: no'
+    insertafter: '^Types:'
+  loop: "{{ evi_base_sources.files | selectattr('path', 'search', '(pve-enterprise|ceph)\\.sources$') | list }}"
+  loop_control: {label: "{{ item.path }}"}
+  when: tulpar.site.repository != 'enterprise' or tulpar.site.mode == 'offline'
+  notify: Apt update
+
+# the audit of 1.18.0 (SCAN-01): the installer writes Debian's mirrors with http://; apt checks the signatures either
+# way, but not who sees and replays the indexes — https for Debian's sources of an online site. Proxmox's download
+# server has no certificate of its name: its sources stay http, their indexes signed by the release key
+- name: Repos | Debian over https (online)
+  ansible.builtin.replace:
+    path: "{{ item }}"
+    regexp: '^(URIs:\s*|deb(?:-src)?\s+(?:\[[^\]]*\]\s+)?)http://((?:deb|security)\.debian\.org/)'
+    replace: '\1https://\2'
+  loop: "{{ evi_base_sources.files | map(attribute='path') | list }}"
+  when: tulpar.site.mode == 'online'
+  notify: Apt update
+
+- name: Repos | EVI no-subscription repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/pve-no-subscription.sources
+    mode: "0644"
+    content: |
+      # Managed by Tulpar
+      Types: deb
+      URIs: http://download.proxmox.com/debian/pve
+      Suites: trixie
+      Components: pve-{{ 'test' if tulpar.site.repository == 'test' else 'no-subscription' }}
+      Signed-By: /usr/share/keyrings/proxmox-archive-keyring.gpg
+  when: tulpar.site.mode == 'online' and tulpar.site.repository != 'enterprise'
+  notify: Apt update
+
+- name: Repos | offline - disable every remote source
+  ansible.builtin.lineinfile:
+    path: "{{ item.path }}"
+    regexp: '^Enabled:'
+    line: 'Enabled: no'
+    insertafter: '^Types:'
+  loop: "{{ evi_base_sources.files | selectattr('path', 'search', '\\.sources$') | rejectattr('path', 'search', 'tulpar') | list }}"
+  loop_control: {label: "{{ item.path }}"}
+  when: tulpar.site.mode == 'offline'
+  notify: Apt update
+
+- name: Repos | offline - local Tulpar repository
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/tulpar-local.sources
+    mode: "0644"
+    content: |
+      # Managed by Tulpar (packages shipped on the installation ISO)
+      Types: deb
+      URIs: file:/usr/share/tulpar/repo/{{ tulpar.site.arch }}
+      Suites: ./
+      Signed-By: /usr/share/tulpar/repo/{{ tulpar.site.arch }}/tulpar-repo.gpg
+  when: tulpar.site.mode == 'offline'
+  notify: Apt update
+
+- name: Repos | flush apt update
+  ansible.builtin.meta: flush_handlers

@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+- name: "Template | cloud image present [on {{ guest_node }}]"
+  ansible.builtin.stat:
+    path: "{{ guest_cloud_image_dir }}/{{ guest_cloud_image_name }}"
+  delegate_to: "{{ guest_node }}"
+  register: guest_img
+
+- name: "Template | download cloud image"
+  when: not guest_img.stat.exists
+  delegate_to: "{{ guest_node }}"
+  block:
+    - name: "Template | offline without cloud image"
+      ansible.builtin.fail:
+        msg: "Облачный образ {{ guest_cloud_image_name }} отсутствует, а площадка offline"
+      when: tulpar.site.mode == 'offline'
+    - name: "Template | download image (its pinned SHA-512)"
+      ansible.builtin.get_url:
+        url: "{{ guest_cloud_image_url }}"
+        dest: "{{ guest_cloud_image_dir }}/{{ guest_cloud_image_name }}"
+        checksum: "sha512:{{ guest_cloud_image_sha512[tulpar.site.arch] }}"
+        mode: "0644"
+        timeout: 600
+
+- name: "Template | create {{ guest_tpl_vmid }}"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['qm', 'create', guest_tpl_vmid | string, '--name', 'tpl-debian13-' ~ tulpar.site.arch,
+          '--memory', '1024', '--cores', '1', '--ostype', 'l26', '--agent', 'enabled=1',
+          '--net0', 'virtio,bridge=' ~ tulpar.guests.bridge,
+          '--scsihw', 'virtio-scsi-single',
+          '--scsi0', guest_storage ~ ':0,import-from=' ~ guest_cloud_image_dir ~ '/' ~ guest_cloud_image_name ~ ',discard=on,iothread=1',
+          '--boot', 'order=scsi0', '--serial0', 'socket', '--vga', 'serial0',
+          '--tags', 'tulpar;template']
+         + (['--ide2', guest_storage ~ ':cloudinit'] if tulpar.site.arch == 'amd64'
+            else ['--scsi1', guest_storage ~ ':cloudinit', '--bios', 'ovmf',
+                  '--efidisk0', guest_storage ~ ':1,efitype=4m,pre-enrolled-keys=0']) }}
+  delegate_to: "{{ guest_node }}"
+  changed_when: true
+
+- name: "Template | convert to template"
+  ansible.builtin.command: "qm template {{ guest_tpl_vmid }}"
+  delegate_to: "{{ guest_node }}"
+  changed_when: true

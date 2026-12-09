@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# This node's PVE cluster in the model (docs/STAGE1.md §2). Models without `topology` describe one
+# cluster of all nodes whose head is the controller (tulpar_clusters). Used by every task file here.
+- name: Cluster | this node's cluster in the model
+  ansible.builtin.set_fact:
+    evi_cluster_def: "{{ tulpar | tulpar_cluster_of(inventory_hostname) }}"
+    evi_cluster_pos: "{{ tulpar | tulpar_cluster_position(inventory_hostname) }}"
+
+- name: Cluster | the node belongs to a cluster of the model
+  ansible.builtin.assert:
+    that:
+      - evi_cluster_def is not none
+      - evi_cluster_pos | int >= 0
+    fail_msg: "Узел {{ inventory_hostname }} не входит ни в один кластер модели (topology.clusters) — проверьте seed"
+    quiet: true
+
+- name: Cluster | head of the cluster
+  ansible.builtin.set_fact:
+    evi_cluster_head: "{{ evi_cluster_def.head }}"
+    evi_cluster_head_ip: "{{ (tulpar.nodes | selectattr('name', 'equalto', evi_cluster_def.head) | first).ip }}"

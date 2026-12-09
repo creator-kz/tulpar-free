@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: BUSL-1.1
+[Unit]
+Description=Ozek: интеграционный API Tulpar VE (порт 8444, служба активного контроллера)
+Documentation=file:///usr/share/doc/tulpar/ru/API.md
+# Part of tulpar-controller.target: runs on the active controller and moves with the role and its address (docs/STAGE24.md).
+# It reads the nodes as the console does — through the channel of ozek-link.
+After=network-online.target ozek-link.service
+Wants=network-online.target ozek-link.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/ozek api
+Restart=always
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+# /run/ozek-api (0700): local.sock — the console's own way in (0600)
+RuntimeDirectory=ozek-api
+RuntimeDirectoryMode=0700
+Environment=PYTHONUNBUFFERED=1
+# every client a connection, the event streams long ones
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

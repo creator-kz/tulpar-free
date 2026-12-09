@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BUSL-1.1
+[Unit]
+Description=Tulpar metrics: agent configuration from the cluster document, node collector (tulpar.prom)
+Documentation=file:///usr/share/doc/tulpar/ru/METRICS.md
+After=pve-cluster.service
+# No Condition*= here (see tulpar-node-report.service): the timer must keep re-arming. Without the cluster document
+# (/etc/pve/priv/tulpar/metrics.json) the tick only writes tulpar.prom.
+
+[Service]
+Type=oneshot
+# a timer run is not an action of a person: not journaled
+Environment=TULPAR_CLI_AUDIT=0
+ExecStart=/usr/bin/tulpar metrics tick
+TimeoutStartSec=2min
+Nice=5
+UMask=0022
+NoNewPrivileges=yes
+PrivateTmp=yes

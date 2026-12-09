@@ -1,0 +1,70 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{# Widgets of the deployment wizard (imported by wizard*.html). No inline styles or scripts (strict CSP). #}
+
+{# First submit button of every step form: Enter in a text field means «Далее →», not a row action.
+   Rendered (not display:none) so that implicit submission works in every browser, but invisible. #}
+{% macro default_next() -%}
+<button type="submit" class="visually-hidden" name="nav" value="next" tabindex="-1" aria-hidden="true"></button>
+{%- endmacro %}
+
+{% macro nav(n, next_label=_("Далее →"), next_disabled=False) -%}
+<div class="actions">
+  {% if n > 1 %}<button type="submit" name="nav" value="back">{{ _("← Назад") }}</button>{% endif %}
+  <button type="submit" class="primary" name="nav" value="next"{% if next_disabled %} disabled{% endif %}>{{ next_label }}</button>
+</div>
+{%- endmacro %}
+
+{% macro errsummary(has_errors) -%}
+{% if has_errors %}<div class="msg err" role="alert">{{ _("Исправьте ошибки в отмеченных полях: данные шага не сохранены.") }}</div>{% endif %}
+{%- endmacro %}
+
+{# site/network fields: f = {name, label, hint, placeholder, widget: text|select|radio|checkbox, type, choices, text} #}
+{% macro field(f, value, error) -%}
+{% set fid = "w_" ~ f.name %}
+<div class="field">
+  {% if f.widget == "radio" %}
+  <fieldset><legend>{{ f.label }}</legend>
+    {% for val, label, desc in f.choices %}
+    <label class="opt"><input type="radio" name="{{ f.name|data }}" value="{{ val|data }}"{% if value == val %} checked{% endif %}> <b>{{ label }}</b><br><span class="small muted">{{ desc }}</span></label>
+    {% endfor %}
+  </fieldset>
+  {% elif f.widget == "select" %}
+  <label for="{{ fid|data }}">{{ f.label }}</label>
+  <select id="{{ fid|data }}" name="{{ f.name|data }}" aria-describedby="{{ fid|data }}_h">{% for val, label in f.choices %}<option value="{{ val|data }}"{% if value == val %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+  {% elif f.widget == "checkbox" %}
+  <label for="{{ fid|data }}">{{ f.label }}</label>
+  <label class="inline-chk"><input id="{{ fid|data }}" type="checkbox" name="{{ f.name|data }}" value="1"{% if value %} checked{% endif %} aria-describedby="{{ fid|data }}_h"> <span>{{ f.text }}</span></label>
+  {% else %}
+  <label for="{{ fid|data }}">{{ f.label }}</label>
+  <input id="{{ fid|data }}" type="{{ (f.type or 'text')|data }}" name="{{ f.name|data }}" value="{{ value|data }}" placeholder="{{ f.placeholder or '' }}"{% if f.type == "number" %} min="1" max="4094"{% endif %} aria-describedby="{{ fid|data }}_h"{% if error %} aria-invalid="true"{% endif %}>
+  {% endif %}
+  <div class="hint" id="{{ fid|data }}_h">{{ f.hint }}</div>
+  {% if error %}<div class="err" role="alert">{{ error }}</div>{% endif %}
+</div>
+{%- endmacro %}
+
+{# component parameter: the same widgets as component.html (fields.fields_for + value + error) #}
+{% macro param(f) -%}
+<div class="field">
+  <label for="{{ f.id|data }}">{{ f.title }} <span class="muted small mono">{{ f.key }}</span></label>
+  {% if f.widget == "bool" %}
+  <input type="hidden" name="{{ f.name|data }}__present" value="1">
+  <label class="inline-chk"><input id="{{ f.id|data }}" type="checkbox" name="{{ f.name|data }}" value="1"{% if f.value %} checked{% endif %}> {{ _("включено") }}</label>
+  {% elif f.widget == "choice" %}
+  <select id="{{ f.id|data }}" name="{{ f.name|data }}"><option value="">{{ _("по умолчанию") }}</option>{% for c in f.choices %}<option value="{{ c|data }}"{% if f.value == c %} selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+  {% elif f.widget == "yaml" %}
+  <textarea id="{{ f.id|data }}" name="{{ f.name|data }}" rows="4" spellcheck="false" placeholder="{{ f.example or '' }}"{% if f.error %} aria-invalid="true"{% endif %}>{{ f.value|data }}</textarea>
+  {% elif f.widget == "int" %}
+  <input id="{{ f.id|data }}" type="number" name="{{ f.name|data }}" value="{{ f.value|data }}"{% if f.error %} aria-invalid="true"{% endif %}>
+  {% else %}
+  <input id="{{ f.id|data }}" type="text" name="{{ f.name|data }}" value="{{ f.value|data }}"{% if f.widget == "list" %} placeholder="{{ _('значения через запятую') }}"{% endif %}{% if f.error %} aria-invalid="true"{% endif %}>
+  {% endif %}
+  <div class="hint">{{ f.desc }}</div>
+  {% if f.error %}<div class="err" role="alert">{{ f.error }}</div>{% endif %}
+</div>
+{%- endmacro %}
+
+{# a text input of the node table with its error under it #}
+{% macro cell(name, value, error, label, placeholder="") -%}
+<div class="field"><input type="text" name="{{ name|data }}" value="{{ value|data }}" aria-label="{{ label }}" placeholder="{{ placeholder }}"{% if error %} aria-invalid="true"{% endif %}>{% if error %}<div class="err" role="alert">{{ error }}</div>{% endif %}</div>
+{%- endmacro %}

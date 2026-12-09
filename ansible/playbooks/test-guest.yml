@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# test helper: provision the guests of one component only (no SSH wait for VMs without KVM)
+- name: Test | provision guests
+  hosts: evi_controller
+  gather_facts: false
+  tasks:
+    - name: Test | guest role
+      ansible.builtin.include_role: {name: guest}
+      vars:
+        guest_list: "{{ (tulpar.components[test_component].instances | default([]))
+                        + (tulpar.components[test_component].control_planes | default([])) }}"
+        guest_wait_ssh_timeout: 5

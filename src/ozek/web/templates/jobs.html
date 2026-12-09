@@ -1,0 +1,20 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Задания"), _("Все длительные операции: развёртывание, включение и отключение компонентов, ПСИ, проверки, миграции. Журнал каждого задания хранится на контроллере.")) }}
+{% if api_note %}<div class="msg warn">{{ api_note|t }}</div>{% endif %}
+<form method="get" class="card row">
+  <label class="inline-chk">{{ _("Вид") }} <select name="kind" data-autosubmit><option value="">{{ _("все") }}</option>{% for k, t in kinds.items() %}<option value="{{ k|data }}"{% if kind == k %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></label>
+  <label class="inline-chk">{{ _("Состояние") }} <select name="status" data-autosubmit><option value="">{{ _("все") }}</option>{% for s in statuses %}<option value="{{ s|data }}"{% if fstatus == s %} selected{% endif %}>{{ s|badge_text }}</option>{% endfor %}</select></label>
+  <button>{{ _("Показать") }}</button>
+</form>
+<div class="card">
+{% if jobs %}
+<table><tr><th>{{ _("Задание") }}</th><th>{{ _("Вид") }}</th><th>{{ _("Состояние") }}</th><th>{{ _("Создано") }}</th><th>{{ _("Длительность") }}</th><th>ID</th></tr>
+{% for j in jobs %}<tr><td><a href="/jobs/{{ j.id|data }}">{{ j.title }}</a>{% if j.error %}<div class="small muted">{{ j.error }}</div>{% endif %}</td><td>{{ kinds.get(j.kind, j.kind) }}</td><td>{{ m.badge(j.status) }}</td>
+<td class="nowrap">{{ j.created|ts }}</td><td>{% if j.finished and j.started %}{{ (j.finished - j.started)|dur }}{% elif j.started %}{{ _("идёт {started}", started=j.started|ago) }}{% else %}—{% endif %}</td><td class="mono small">{{ j.id }}</td></tr>{% endfor %}
+</table>
+{% else %}{{ m.empty(_("Заданий нет.")) }}{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,17 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+#cloud-config
+# Managed by Tulpar
+hostname: {{ guest_spec.name }}
+fqdn: {{ guest_spec.fqdn }}
+manage_etc_hosts: true
+disable_root: false
+ssh_pwauth: false
+users:
+  - name: root
+    lock_passwd: true
+    ssh_authorized_keys:
+{% for k in (lookup('ansible.builtin.file', guest_ssh_pubkey_file)).splitlines() if k.strip() %}
+      - {{ k }}
+{% endfor %}
+timezone: {{ tulpar.site.timezone }}
+package_update: false

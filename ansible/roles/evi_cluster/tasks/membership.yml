@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Current corosync membership of this node: evi_cluster_clustered (bool) and evi_cluster_current (the
+# configured cluster_name). /etc/corosync/corosync.conf alone (pmxcfs not running) also means clustered:
+# such a node is never joined again. One read per node (joins run in rounds: every task is on the path).
+- name: Membership | corosync configuration
+  ansible.builtin.shell: cat /etc/pve/corosync.conf 2>/dev/null || cat /etc/corosync/corosync.conf 2>/dev/null || true
+  register: evi_cluster_cs
+  changed_when: false
+  check_mode: false
+
+- name: Membership | current cluster
+  ansible.builtin.set_fact:
+    evi_cluster_clustered: "{{ evi_cluster_cs.stdout | trim | length > 0 }}"
+    evi_cluster_current: >-
+      {{ ((evi_cluster_cs.stdout | tulpar_corosync).cluster_name or '?') if (evi_cluster_cs.stdout | trim | length > 0) else '' }}

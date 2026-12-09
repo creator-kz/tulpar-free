@@ -1,0 +1,73 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Площадки и кластеры"), _("Как узлы площадки разделены на площадки (ЦОД) и кластеры EVI: состояние узлов, кворум, задержка corosync и размещение копий Ceph. Здесь же — режим обслуживания узлов и перенос ВМ между площадками."), help) }}
+{% if topo.fallback %}<div class="msg info">{{ _("Топология в seed не описана: вся площадка — один кластер") }}{% if clusters %} «{{ clusters[0].c.name }}»{% endif %} {{ _("на одной площадке «по умолчанию». Площадки, зоны и кластеры задаются в seed разделами <code>sites</code>, <code>topology</code> и полями <code>nodes[].site</code>, <code>zone</code>, <code>cluster</code> (docs/ru/SEED.md).") }}</div>{% endif %}
+{% for w in warnings %}<div class="msg warn">{{ _("Предупреждение: {w}", w=w) }}</div>{% endfor %}
+<div class="tiles">
+  <div class="tile"><div class="k">{{ _("Площадок") }}</div><div class="v">{{ sites|length }}</div></div>
+  <div class="tile"><div class="k">{{ _("Кластеров EVI") }}</div><div class="v">{{ clusters|length }}</div></div>
+  <div class="tile"><div class="k">{{ _("Узлов") }}</div><div class="v">{{ nodes_total }}</div></div>
+  <div class="tile"><div class="k">{{ _("Профиль") }}</div><div class="v small">{{ {"single": _("одиночный узел"), "two-node": _("два узла"), "cluster": _("один кластер"), "multi-cluster": _("несколько кластеров")}.get(topo.profile, topo.profile) }}</div></div>
+  <div class="tile"><div class="k">{{ _("Предел узлов в кластере · задержка corosync") }}</div><div class="v small">{{ _("{max_cluster_nodes} · до {latency_max_ms} мс", max_cluster_nodes=topo.max_cluster_nodes, latency_max_ms=topo.latency_max_ms) }}</div></div>
+</div>
+
+<div class="card">
+  <h2>{{ _("Кластеры × площадки") }}</h2>
+  <p class="small muted">{{ _("В ячейке — узлов в сети / всего узлов кластера на площадке. «?» — состояние неизвестно (нет связи с API кластера).") }}</p>
+  <div class="tablewrap"><table class="matrix">
+    <tr><th>{{ _("Кластер") }}</th>{% for s in sites %}<th>{{ s.title }}{% if s.title != s.name %}<div class="mono small muted">{{ s.name }}</div>{% endif %}</th>{% endfor %}<th>{{ _("Кворум при потере площадки") }}</th></tr>
+    {% for x in clusters %}<tr><td><a href="#cl-{{ x.c.name|data }}">{{ x.c.name }}</a>{% if x.local %} {{ _('<span class="pill">контроллер</span>') }}{% endif %}</td>
+      {% for s in sites %}{% set cell = x.cells[s.name] %}<td class="cell">{% if cell.total %}{% if cell.known %}<span class="badge {{ ('ok' if cell.online == cell.total else ('crit' if cell.online == 0 else 'warn'))|data }}">{{ cell.online }} / {{ cell.total }}</span>{% else %}<span class="badge muted">? / {{ cell.total }}</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>{% endfor %}
+      <td>{{ m.badge(x.verdict[0], {"ok": _("сохраняется"), "warn": _("под угрозой"), "muted": _("не требуется"), "nodata": _("нет данных")}.get(x.verdict[0], x.verdict[0])) }}</td></tr>{% endfor %}
+  </table></div>
+</div>
+
+{% for x in clusters %}
+<div class="card" id="cl-{{ x.c.name|data }}">
+  <h2>{{ _("Кластер {name}", name=x.c.name) }}{% if x.local %} {{ _('<span class="pill">кластер контроллера</span>') }}{% endif %}</h2>
+  {% if x.live.error %}<div class="msg err">{{ _("Нет данных: {reason}", reason=x.live.reason) }}{% if x.snapshot_ts %} {{ _("Состояние узлов — по данным монитора от {snapshot_ts}.", snapshot_ts=x.snapshot_ts|ts) }}{% endif %}</div>{% endif %}
+  {% if x.live.tls_warning %}<div class="msg warn">{{ _("Внимание: {tls_warning}", tls_warning=x.live.tls_warning) }}</div>{% endif %}
+  {% if x.live.manager_status_error %}<div class="msg info">{{ _("Состояние HA недоступно: {manager_status_error}", manager_status_error=x.live.manager_status_error) }}</div>{% endif %}
+  <table class="kv">
+    <tr><th>{{ _("Узлов") }}</th><td>{{ _("{nodes}; головной узел {head}", nodes=x.c.nodes|length, head=x.c.head or "—") }}</td></tr>
+    <tr><th>{{ _("Площадки") }}</th><td>{% for s, ns in x.c.sites.items() %}<span class="pill">{{ s }}: {{ ns|length }}</span>{% endfor %}</td></tr>
+    <tr><th>{{ _("Связь консоли с узлами") }}</th><td>{% if x.reach.direct %}{{ _("напрямую — {node}", node=x.reach.direct) }}{% if x.reach.total %}; {% endif %}{% endif %}{% if x.reach.total %}{{ _("по SSH — каналов поднято {up} из {total}", up=x.reach.up, total=x.reach.total) }}{% if x.reach.down %}<div class="small muted">{{ _("не подняты: {nodes}", nodes=x.reach.down|join(", ")) }}</div>{% endif %}{% endif %}</td></tr>
+    <tr><th>{{ _("QDevice (свидетель)") }}</th><td>{{ x.c.qdevice.host if x.c.qdevice else _("нет") }}</td></tr>
+    <tr><th>{{ _("Кворум (расчёт по seed)") }}</th><td>{{ m.badge(x.verdict[0], {"ok": _("норма"), "warn": _("внимание"), "muted": "—", "nodata": _("нет данных")}.get(x.verdict[0], x.verdict[0])) }} {{ x.verdict[1] }}{% if x.c.quorum and x.c.quorum.site_votes %}<div class="small muted">{{ _("голоса по площадкам:") }} {% for s, v in x.c.quorum.site_votes.items() %}{{ s }} — {{ v }}{% if not loop.last %}, {% endif %}{% endfor %}{% if x.c.qdevice %}, QDevice — 1{% endif %}</div>{% endif %}</td></tr>
+    <tr><th>{{ _("Кворум сейчас") }}</th><td>{% if x.quorate is none %}<span class="muted">{{ _("нет данных") }}</span>{% elif x.quorate %}{{ m.badge("ok", _("есть")) }}{% else %}{{ m.badge("crit", _("нет кворума")) }}{% endif %}</td></tr>
+    {% if ceph_on %}<tr><th>Ceph</th><td>{{ _("домен отказа <b>{failure_domain}</b>", failure_domain=x.c.ceph.failure_domain or "—") }}{% if x.c.ceph.failure_domain == "datacenter" %} {{ _("(одна копия на площадку)") }}{% endif %}{{ _(", копий {pool_size}, минимум {pool_min_size}", pool_size=x.c.ceph.pool_size or "—", pool_min_size=x.c.ceph.pool_min_size or "—") }}{% if x.c.ceph.mons %}<div class="small muted">MON: {{ x.c.ceph.mons|join(", ") }}</div>{% endif %}</td></tr>{% endif %}
+    <tr><th>{{ _("Задержка corosync") }}</th><td>{% if x.clu12 %}{{ _("{badge} проверка CLU-12 от {ts}", badge=m.badge(x.clu12.status), ts=x.clu12.ts|ts) }}{% for h in x.clu12.hosts %}<div class="small mono">{% if h.host and h.host != "—" %}{{ h.host }}: {% endif %}{{ h.evidence }}</div>{% endfor %}{% else %}<span class="muted">{{ _("проверка CLU-12 ещё не выполнялась (её запускает монитор вместе с проверками кластера)") }}</span>{% endif %}</td></tr>
+  </table>
+  <h3>{{ _("Узлы") }}</h3>
+  <div class="tablewrap"><table>
+    <tr><th>{{ _("Узел") }}</th><th>{{ _("Площадка") }}</th><th>{{ _("Зона") }}</th><th>{{ _("Состояние") }}</th><th>HA</th><th>CPU</th><th>{{ _("Память") }}</th><th>{{ _("Работает") }}</th><th>{{ _("Режим обслуживания") }}</th></tr>
+    {% for n in x.rows %}<tr>
+      <td>{% if x.local %}<a href="/monitoring/nodes/{{ n.name|data }}">{{ n.name }}</a>{% else %}{{ n.name }}{% endif %}{% if n.head %} {{ _('<span class="pill">головной</span>') }}{% endif %}{% if n.controller %} {{ _('<span class="pill">контроллер</span>') }}{% endif %}<div class="small mono muted">{{ n.ip or "" }}</div></td>
+      <td>{{ n.site }}</td><td>{{ n.zone or "—" }}</td>
+      <td>{{ m.badge(n.status) }}{% if n.source == "snapshot" %} {{ _('<span class="small muted">по монитору</span>') }}{% endif %}</td>
+      <td>{% if n.maintenance %}{{ m.badge(n.maintenance) }}{% elif x.live.ok %}<span class="small">{{ _("активен") }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td>{{ n.cpu_pct|pct }}</td><td>{{ n.mem_pct|pct }}</td><td>{{ n.uptime|dur if n.uptime else "—" }}</td>
+      <td>{% if x.local and x.live.ok and has_page("availability") %}
+        {% if n.maintenance %}<form method="post" action="/topology/{{ x.c.name|data }}/nodes/{{ n.name|data }}/maintenance" data-confirm="{{ _('Снять режим обслуживания с узла {name}? HA снова будет размещать на нём ресурсы.', name=n.name) }}">{{ m.csrf_field(csrf) }}<input type="hidden" name="mode" value="disable"><button>{{ _("Снять", _ctx="maintenance") }}</button></form>
+        {% else %}<form method="post" action="/topology/{{ x.c.name|data }}/nodes/{{ n.name|data }}/maintenance" data-confirm="{{ _('Перевести узел {name} в режим обслуживания? HA перенесёт с него все HA-ресурсы и не будет размещать новые до снятия режима.', name=n.name) }}">{{ m.csrf_field(csrf) }}<input type="hidden" name="mode" value="enable"><button{% if n.status != "online" %} disabled{% endif %}>{{ _("Включить", _ctx="maintenance") }}</button></form>{% endif %}
+      {% elif not x.local %}{{ _('<span class="small muted">на любом узле кластера:</span> <code class="small">ha-manager crm-command node-maintenance enable|disable {name}</code>', name=n.name) }}
+      {% else %}<span class="muted">—</span>{% endif %}</td>
+    </tr>{% endfor %}
+  </table></div>
+</div>
+{% endfor %}
+
+{% if has_page("availability") %}
+<div class="card" id="guest">
+  <h2>{{ _("Виртуальная машина") }}</h2>
+  <p class="small muted">{{ _("Страница ВМ показывает, где она работает и в какие группы доступности входит, и позволяет перенести её на другую площадку кластера.") }}</p>
+  <form method="get" action="/topology/guest" class="row inline-form">
+    {% if clusters|length > 1 %}<select name="cluster" aria-label="{{ _('Кластер') }}">{% for x in clusters %}<option value="{{ x.c.name|data }}">{{ x.c.name }}</option>{% endfor %}</select>{% elif clusters %}<input type="hidden" name="cluster" value="{{ (clusters[0].c.name)|data }}">{% endif %}
+    <input type="text" name="vmid" placeholder="{{ _('имя, например db1') }}" aria-label="{{ _('Имя ВМ') }}" spellcheck="false">
+    <button>{{ _("Открыть") }}</button>
+  </form>
+</div>
+{% endif %}
+{% endblock %}

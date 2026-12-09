@@ -1,0 +1,245 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Service account of the Ozek console (docs/STAGE1.md §4–5), on the head of every cluster: role
+# OzekService on /, user ozek@pve, API token ozek@pve!svc without privilege separation.
+# The secret lives only in memory and in the Tulpar secrets store of the controller: key
+# ozek_token_<cluster> in /etc/tulpar/secrets.json, read and written with tulpar.secrets (files/tulpar_secret.py,
+# value on stdin). The cluster CA /etc/pve/pve-root-ca.pem is copied to <evi_cluster_ca_dir>/<cluster>/ca.pem
+# on the controller (1.22.0: read by no one — kept for a rollback to 1.21). A stored secret is kept while the head's
+# own API service accepts it (1.22.0: asked on the head, on the loopback — the nodes have no web service, docs/STAGE22.md);
+# a lost or rejected secret is replaced by a new token.
+# 1.17.0 (the console renamed Tomahawk → Ozek): a cluster deployed by 1.16 kept its account tomahawk@pve, the role
+# TomahawkService and the secret tomahawk_token_<cluster> for a rollback to 1.16. 1.18.0 removes them once the new
+# token answers (the end of this file, docs/STAGE17.md §2, docs/STAGE18.md §10): a rollback goes to 1.17 now, which
+# has the new ones.
+- name: Token | names
+  ansible.builtin.set_fact:
+    evi_cluster_tok_id: "{{ evi_cluster_token_user }}!{{ evi_cluster_token_name }}"
+    evi_cluster_tok_key: "ozek_token_{{ evi_cluster_def.name }}"
+    evi_cluster_tok_ca: "{{ evi_cluster_ca_dir }}/{{ evi_cluster_def.name }}/ca.pem"
+    evi_cluster_tok_path: "/access/users/{{ evi_cluster_token_user }}/token/{{ evi_cluster_token_name }}"
+    # the head's own API service: the loopback only
+    evi_cluster_tok_url: http://127.0.0.1:85/api2/json/version
+
+- name: Token | role {{ evi_cluster_token_role }}
+  pve_object:
+    path: /access/roles
+    id_key: roleid
+    id: "{{ evi_cluster_token_role }}"
+    params:
+      privs: "{{ evi_cluster_token_privs }}"
+
+- name: Token | user {{ evi_cluster_token_user }}
+  pve_object:
+    path: /access/users
+    id_key: userid
+    id: "{{ evi_cluster_token_user }}"
+    params:
+      comment: Ozek console service account (Tulpar)
+
+- name: Token | ACL entries
+  ansible.builtin.command: pvesh get /access/acl --output-format json
+  register: evi_cluster_tok_acl
+  changed_when: false
+  check_mode: false
+
+- name: Token | role on / for {{ evi_cluster_token_user }}
+  ansible.builtin.command:
+    argv: [pvesh, set, /access/acl, --path, /, --roles, "{{ evi_cluster_token_role }}", --users, "{{ evi_cluster_token_user }}"]
+  when: >-
+    evi_cluster_tok_acl.stdout | from_json | selectattr('path', 'equalto', '/') | selectattr('type', 'equalto', 'user')
+    | selectattr('ugid', 'equalto', evi_cluster_token_user) | selectattr('roleid', 'equalto', evi_cluster_token_role)
+    | list | length == 0
+  changed_when: true
+
+- name: Token | cluster CA certificate
+  ansible.builtin.slurp:
+    src: /etc/pve/pve-root-ca.pem
+  register: evi_cluster_tok_ca_pem
+
+- name: Token | CA directory on the controller
+  ansible.builtin.file:
+    path: "{{ evi_cluster_tok_ca | dirname }}"
+    state: directory
+    mode: "0755"
+  delegate_to: "{{ tulpar.controller }}"
+
+- name: Token | cluster CA on the controller
+  ansible.builtin.copy:
+    content: "{{ evi_cluster_tok_ca_pem.content | b64decode }}"
+    dest: "{{ evi_cluster_tok_ca }}"
+    mode: "0644"
+  delegate_to: "{{ tulpar.controller }}"
+
+- name: Token | tokens of {{ evi_cluster_token_user }}
+  ansible.builtin.command:
+    argv: [pvesh, get, "/access/users/{{ evi_cluster_token_user }}/token", --output-format, json]
+  register: evi_cluster_tok_list
+  changed_when: false
+  check_mode: false
+
+- name: Token | current token
+  ansible.builtin.set_fact:
+    evi_cluster_tok_have: >-
+      {{ evi_cluster_tok_list.stdout | from_json | selectattr('tokenid', 'equalto', evi_cluster_token_name)
+         | first | default(none) }}
+
+- name: Token | no privilege separation, no expiry (the secret is kept)
+  ansible.builtin.command:
+    argv: [pvesh, set, "{{ evi_cluster_tok_path }}", --privsep, "0", --expire, "0"]
+  when:
+    - evi_cluster_tok_have is not none
+    - (evi_cluster_tok_have.privsep | default(0) | int) != 0 or (evi_cluster_tok_have.expire | default(0) | int) != 0
+  changed_when: true
+
+# the controller's store is the source of truth (a run may get an older tulpar_secrets snapshot)
+- name: Token | secret in the controller's secrets store
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - "{{ lookup('ansible.builtin.file', 'tulpar_secret.py') }}"
+      - get
+      - "{{ evi_cluster_tok_key }}"
+  register: evi_cluster_tok_stored
+  delegate_to: "{{ tulpar.controller }}"
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Token | stored secret
+  ansible.builtin.set_fact:
+    evi_cluster_token_secret: >-
+      {{ (evi_cluster_tok_stored.stdout | trim) or ((tulpar_secrets | default({}))[evi_cluster_tok_key] | default('')) }}
+  no_log: true
+
+- name: Token | does the API accept the stored secret
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - "{{ lookup('ansible.builtin.file', 'ozek_api_probe.py') }}"
+      - "{{ evi_cluster_tok_url }}"
+      - "{{ evi_cluster_tok_id }}"
+    stdin: "{{ evi_cluster_token_secret }}"
+  register: evi_cluster_tok_probe
+  changed_when: false
+  check_mode: false
+  when:
+    - evi_cluster_tok_have is not none
+    - evi_cluster_token_secret | length > 0
+  no_log: true
+
+# 200: keep; 401 or no stored secret: new token; anything else (network, TLS): keep and warn below
+- name: Token | keep or replace
+  ansible.builtin.set_fact:
+    evi_cluster_tok_status: "{{ (evi_cluster_tok_probe.stdout | default('') | trim) if evi_cluster_tok_probe is not skipped else 'none' }}"
+    evi_cluster_tok_new: >-
+      {{ evi_cluster_tok_have is none or evi_cluster_tok_probe is skipped
+         or (evi_cluster_tok_probe.stdout | default('') | trim) == '401' }}
+
+- name: Token | remove the token whose secret is lost or rejected
+  ansible.builtin.command:
+    argv: [pvesh, delete, "{{ evi_cluster_tok_path }}"]
+  when:
+    - evi_cluster_tok_new | bool
+    - evi_cluster_tok_have is not none
+  changed_when: true
+
+- name: Token | create {{ evi_cluster_tok_id }}
+  ansible.builtin.command:
+    argv: [pvesh, create, "{{ evi_cluster_tok_path }}", --privsep, "0", --comment, Ozek console (Tulpar), --output-format, json]
+  register: evi_cluster_tok_added
+  when: evi_cluster_tok_new | bool
+  changed_when: true
+  no_log: true
+
+- name: Token | new secret in memory
+  ansible.builtin.set_fact:
+    evi_cluster_token_secret: "{{ (evi_cluster_tok_added.stdout | from_json).value }}"
+  when: evi_cluster_tok_new | bool
+  no_log: true
+
+# serialized: several cluster heads may write the controller's secrets store in the same run
+- name: Token | store the secret on the controller (Tulpar secret ozek_token_<cluster>)
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - "{{ lookup('ansible.builtin.file', 'tulpar_secret.py') }}"
+      - set
+      - "{{ evi_cluster_tok_key }}"
+    stdin: "{{ evi_cluster_token_secret }}"
+  register: evi_cluster_tok_store
+  delegate_to: "{{ tulpar.controller }}"
+  throttle: 1
+  changed_when: evi_cluster_tok_store.stdout | trim == 'changed'
+  when: evi_cluster_tok_new | bool
+  no_log: true
+
+- name: Token | does the API accept the new secret
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - "{{ lookup('ansible.builtin.file', 'ozek_api_probe.py') }}"
+      - "{{ evi_cluster_tok_url }}"
+      - "{{ evi_cluster_tok_id }}"
+    stdin: "{{ evi_cluster_token_secret }}"
+  register: evi_cluster_tok_probe_new
+  changed_when: false
+  when: evi_cluster_tok_new | bool
+  no_log: true
+
+- name: Token | API answer
+  ansible.builtin.set_fact:
+    evi_cluster_tok_final: >-
+      {{ (evi_cluster_tok_probe_new.stdout | default('') | trim) if (evi_cluster_tok_new | bool) else evi_cluster_tok_status }}
+
+- name: Token | the console cannot use the API of this cluster yet
+  ansible.builtin.debug:
+    msg: >-
+      ВНИМАНИЕ: кластер {{ evi_cluster_def.name }}: служба API головного узла с токеном {{ evi_cluster_tok_id }}
+      ответила «{{ evi_cluster_tok_final }}» вместо 200 — консоль Ozek не сможет работать с кластером. Проверьте на
+      головном узле службу API (evi status) и токен.
+  when: evi_cluster_tok_final != '200'
+
+# 1.18.0: the account of 1.16 goes — only when the new token answers (a console that still reads the old secret is
+# never left without one): the user (its tokens and its role on «/» with it), its role and its secret on the controller
+- name: Token | accounts of the cluster (the account of 1.16)
+  ansible.builtin.command: pvesh get /access/users --output-format json
+  register: evi_cluster_tok_users
+  changed_when: false
+  check_mode: false
+  when: evi_cluster_tok_final == '200'
+
+- name: Token | remove the account of 1.16 (tomahawk@pve)
+  ansible.builtin.command:
+    argv: [pvesh, delete, /access/users/tomahawk@pve]
+  when:
+    - evi_cluster_tok_final == '200'
+    - evi_cluster_tok_users.stdout | from_json | selectattr('userid', 'equalto', 'tomahawk@pve') | list | length > 0
+  changed_when: true
+
+- name: Token | remove the role of 1.16 (TomahawkService)
+  pve_object:
+    path: /access/roles
+    id_key: roleid
+    id: TomahawkService
+    state: absent
+  when: evi_cluster_tok_final == '200'
+
+- name: Token | remove the secret of 1.16 on the controller
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -c
+      - "{{ lookup('ansible.builtin.file', 'tulpar_secret.py') }}"
+      - delete
+      - "{{ item }}"
+  loop: "{{ ['tomahawk_token_' ~ evi_cluster_def.name, 'tomahawk_token_' ~ (evi_cluster_def.name | replace('-', '_'))] | unique }}"
+  register: evi_cluster_tok_old_secret
+  delegate_to: "{{ tulpar.controller }}"
+  throttle: 1
+  changed_when: evi_cluster_tok_old_secret.stdout | trim == 'changed'
+  when: evi_cluster_tok_final == '200'

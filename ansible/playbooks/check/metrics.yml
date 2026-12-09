@@ -1,0 +1,147 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Read-only checks of the metrics platform (IDs MET-NN, docs/STAGE6.md §1, docs/ru/METRICS.md).
+- name: Checks | metrics on every node
+  hosts: evi_nodes
+  gather_facts: false
+  tags: [check, metrics]
+  tasks:
+    - name: Checks | node  # noqa: ignore-errors
+      ignore_errors: true
+      block:
+        - name: Checks | packages, timer, agent, listening sockets
+          ansible.builtin.command: "{{ item }}"
+          loop:
+            - dpkg-query -W -f=${Package}, victoria-metrics prometheus-node-exporter prometheus-node-exporter-collectors prometheus-frr-exporter
+            - systemctl is-active tulpar-metrics-tick.timer tulpar-metrics-agent.service prometheus-node-exporter.service
+            - ss -Hltnu
+            # the agent renders ~70 KB of its own metrics: seconds on a loaded node (1.9.0 system test: 1–4 s at load 10,
+            # over 5 s at 16) is not a fault — 3 tries of up to 20 s; a stopped agent still fails at once
+            - curl -sf --max-time 20 --retry 2 --retry-delay 5 --retry-all-errors http://127.0.0.1:8429/metrics
+          register: met_raw
+          changed_when: false
+          check_mode: false
+          failed_when: false
+
+        - name: CHECK MET-01 | Экспортёры и агент метрик установлены и работают
+          ansible.builtin.assert:
+            that:
+              - met_raw.results[0].stdout.split(',') | select | list | length == 4
+              - met_raw.results[1].stdout_lines | reject('equalto', 'active') | list | length == 0
+            success_msg: "пакеты: {{ met_raw.results[0].stdout.split(',') | select | join(', ') }}; таймер, агент и node exporter — active"
+            fail_msg: >-
+              пакеты: {{ met_raw.results[0].stdout.split(',') | select | join(', ') or 'нет' }};
+              состояния (таймер, агент, node exporter): {{ met_raw.results[1].stdout_lines | join(', ') }}
+
+        - name: CHECK MET-02 | Экспортёры и приём метрик EVI слушают только 127.0.0.1
+          ansible.builtin.assert:
+            that:
+              - met_raw.results[2].stdout_lines | select('search', '[:\s](9100|9342|8089|8429|8428)\s')
+                | reject('search', '\s(127[.]0[.]0[.]1|\[::1\]):(9100|9342|8089|8429|8428)\s') | list | length == 0
+            success_msg: "порты 9100, 9342, 8089, 8429, 8428 — только на 127.0.0.1"
+            fail_msg: >-
+              доступны из сети: {{ met_raw.results[2].stdout_lines | select('search', '[:\s](9100|9342|8089|8429|8428)\s')
+              | reject('search', '\s(127[.]0[.]0[.]1|\[::1\]):(9100|9342|8089|8429|8428)\s') | join('; ') }}
+
+        - name: CHECK MET-03 | Агент передаёт метрики во все реплики TSDB
+          ansible.builtin.assert:
+            that:
+              - met_raw.results[3].rc == 0
+              - met_raw.results[3].stdout | regex_findall('vmagent_remotewrite_requests_total\{[^}]*status_code="2XX"[^}]*\} [1-9]')
+                | length >= (tulpar.components.metrics.tsdb_nodes | length)
+            success_msg: >-
+              успешных отправок в реплики: {{ met_raw.results[3].stdout
+              | regex_findall('vmagent_remotewrite_requests_total\{[^}]*status_code="2XX"[^}]*\} [1-9]') | length }}
+            fail_msg: >-
+              {{ 'агент не отвечает на 127.0.0.1:8429' if met_raw.results[3].rc != 0 else
+                 'нет успешных отправок хотя бы в одну реплику (vmagent_remotewrite_requests_total с кодом 2XX)' }}
+
+- name: Checks | TSDB replicas
+  hosts: "{{ tulpar.components.metrics.tsdb_nodes | join(',') }}"
+  gather_facts: false
+  tags: [check, metrics]
+  vars:
+    met_ip: "{{ (tulpar.nodes | selectattr('name', 'equalto', inventory_hostname) | first).ip }}"
+    met_url: "https://{{ met_ip }}:8427"
+    met_ca: /etc/tulpar-metrics/ca.pem
+    met_nodes: "{{ tulpar.nodes | map(attribute='name') | list }}"
+  tasks:
+    - name: Checks | replica  # noqa: ignore-errors
+      ignore_errors: true
+      block:
+        - name: Checks | TSDB health and the access of each account
+          ansible.builtin.command:
+            argv: "{{ item.argv }}"
+          loop:
+            - {name: health, argv: [curl, -s, -o, /dev/null, -w, "%{http_code}", --max-time, "5", "http://127.0.0.1:8428/health"]}
+            - {name: anonymous, argv: [curl, -s, -o, /dev/null, -w, "%{http_code}", --max-time, "5", --cacert, "{{ met_ca }}",
+                                       "{{ met_url }}/api/v1/query?query=1"]}
+            - {name: reader-write, argv: [curl, -s, -o, /dev/null, -w, "%{http_code}", --max-time, "5", --cacert, "{{ met_ca }}",
+                                          -u, "ozek:{{ tulpar_secrets.metrics_reader_password }}", -X, POST,
+                                          --data-binary, x, "{{ met_url }}/api/v1/write"]}
+            - {name: agent-read, argv: [curl, -s, -o, /dev/null, -w, "%{http_code}", --max-time, "5", --cacert, "{{ met_ca }}",
+                                        -u, "tulpar-agent:{{ tulpar_secrets.metrics_agent_password }}",
+                                        "{{ met_url }}/api/v1/query?query=1"]}
+            - {name: nodes, argv: [curl, -s, --max-time, "10", --cacert, "{{ met_ca }}",
+                                   -u, "ozek:{{ tulpar_secrets.metrics_reader_password }}",
+                                   "{{ met_url }}/api/v1/query", --data-urlencode, "query=count by (node) (last_over_time(node_load1[3m]))"]}
+            - {name: guests, argv: [curl, -s, --max-time, "10", --cacert, "{{ met_ca }}",
+                                    -u, "ozek:{{ tulpar_secrets.metrics_reader_password }}",
+                                    "{{ met_url }}/api/v1/query", --data-urlencode,
+                                    "query=count(last_over_time(pve_system_uptime{object=~\"qemu|lxc\"}[3m]))"]}
+            - {name: running, argv: [sh, -c, "pvesh get /cluster/resources --type vm --output-format json"]}
+          loop_control:
+            label: "{{ item.name }}"
+          register: met_tsdb
+          changed_when: false
+          check_mode: false
+          failed_when: false
+          no_log: true   # the account passwords are on the command lines
+
+        - name: Checks | results
+          ansible.builtin.set_fact:
+            met_http: "{{ dict(met_tsdb.results | map(attribute='item.name') | zip(met_tsdb.results | map(attribute='stdout'))) }}"
+            met_seen: >-
+              {{ ((met_tsdb.results[4].stdout | from_json).data.result | default([]) | map(attribute='metric.node') | list)
+                 if met_tsdb.results[4].stdout is search('^\{') else [] }}
+
+        - name: CHECK MET-04 | TSDB и vmauth работают на реплике
+          ansible.builtin.assert:
+            that:
+              - met_http.health == '200'
+              - met_tsdb.results[4].stdout is search('"status":"success"')
+            success_msg: "TSDB отвечает, vmauth принимает учётную запись консоли по TLS (CA площадки)"
+            fail_msg: "TSDB: HTTP {{ met_http.health }}; запрос через vmauth: {{ met_tsdb.results[4].stdout[:200] }}"
+
+        - name: CHECK MET-05 | vmauth требует учётную запись и разграничивает права
+          ansible.builtin.assert:
+            that:
+              - met_http.anonymous == '401'
+              - met_http['reader-write'] in ['400', '401', '403', '404']
+              - met_http['agent-read'] in ['400', '401', '403', '404']
+            success_msg: "без учётной записи — 401; консоль не может писать, агент не может читать"
+            fail_msg: >-
+              без учётной записи: {{ met_http.anonymous }}; запись под консолью: {{ met_http['reader-write'] }};
+              чтение под агентом: {{ met_http['agent-read'] }}
+
+        - name: CHECK MET-06 | Метрики приходят от каждого узла площадки
+          ansible.builtin.assert:
+            that:
+              - met_nodes | difference(met_seen) | length == 0
+            success_msg: "узлов с метриками: {{ met_seen | length }} из {{ met_nodes | length }}"
+            fail_msg: "нет метрик за 3 минуты от узлов: {{ met_nodes | difference(met_seen) | join(', ') }}"
+
+        - name: CHECK MET-07 | Метрики работающих ВМ приходят от EVI
+          ansible.builtin.assert:
+            that:
+              - met_tsdb.results[5].stdout is search('"status":"success"')
+              - met_guests_seen | int >= met_guests_running | int
+            success_msg: "ВМ с метриками: {{ met_guests_seen }} (работает в кластере этой реплики: {{ met_guests_running }})"
+            fail_msg: "метрики ВМ: {{ met_tsdb.results[5].stdout[:200] }}"
+          vars:
+            met_guests_seen: >-
+              {{ ((met_tsdb.results[5].stdout | from_json).data.result | default([]) | map(attribute='value')
+                 | map('last') | first | default('0')) if met_tsdb.results[5].stdout is search('^\{') else '0' }}
+            met_guests_running: >-
+              {{ (met_tsdb.results[6].stdout | from_json | selectattr('status', 'equalto', 'running') | list | length)
+                 if met_tsdb.results[6].stdout is search('^\[') else 0 }}

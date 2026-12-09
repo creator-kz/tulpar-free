@@ -1,0 +1,35 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{# 1.26.0: the console of a session opened by a one-time link of the integration API: no menu of the console — the
+   person may have no account in it; the relay closes when the right goes (ozek.web.views.console). #}
+<!doctype html>
+<html lang="{{ lang|data }}" data-theme="{{ theme|data }}" data-look="{{ (theme if theme != 'auto' else 'volume')|data }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ _("{name} — консоль", name=name) }} — Tulpar VE</title>
+<script src="/ui/look.js"></script>
+<link rel="stylesheet" href="/ui/fonts.css">
+<link rel="stylesheet" href="/ui/ui.css">
+<link rel="stylesheet" href="/ui/themes.css">
+<link rel="icon" href="/favicon.ico" type="image/svg+xml">
+<script src="/ui/i18n.js"></script>
+{% set jt = js_texts() %}{% if jt %}<script type="application/json" id="ozek-i18n">{{ jt|tojson }}</script>{% endif %}
+</head>
+<body class="gconsole">
+<main class="gconsole-main">
+{% if novnc %}
+<div class="card row console-bar">
+  <b>{{ name }}</b>
+  {{ _('<span id="console-status" class="badge muted">подключение…</span>') }}
+  <span class="spacer"></span>
+  <button type="button" id="console-cad" class="small">Ctrl+Alt+Del</button>
+  <button type="button" id="console-full" class="small">{{ _("Во весь экран") }}</button>
+</div>
+<div id="console-screen" class="console-screen" data-ws="/console/g/{{ cluster|urlencode|data }}/{{ vmid|urlencode|data }}/ws?t={{ key|urlencode|data }}" data-password="{{ password|data }}"></div>
+<script type="module" src="/ui/console.js"></script>
+{% else %}
+<div class="msg err">{{ _("Клиент noVNC не установлен вместе с консолью (каталог static/novnc): консоль недоступна.") }}</div>
+{% endif %}
+</main>
+</body>
+</html>

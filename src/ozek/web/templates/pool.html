@@ -1,0 +1,50 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Пул {name}", name=row.name), (row.title or "") ~ (_(" · кластер {cluster}", cluster=cluster) if multi else ""), help) }}
+<div class="actions">
+  <a href="/pools">{{ _("← Все пулы") }}</a>{% if parent_url %} · <a href="{{ parent_url|data }}">{{ _("пул выше") }}</a>{% endif %}
+  <span class="spacer"></span>
+  {% if may_manage and row.managed %}<a class="button" href="{{ url|data }}/edit">{{ _("Изменить") }}</a>{% endif %}
+  {% if may_manage and not row.managed %}<form method="post" action="{{ url|data }}/adopt" class="inline">{{ m.csrf_field(csrf) }}<button class="primary"{% if busy %} disabled{% endif %}>{{ _("Взять под управление") }}</button></form>{% endif %}
+  {% if may_manage and row.depth < 2 and row.managed %}<a class="button" href="/pools/new?cluster={{ cluster|urlencode|data }}&amp;parent={{ row.name|urlencode|data }}">{{ _("Создать вложенный пул") }}</a>{% endif %}
+</div>
+{% if not row.managed %}<div class="msg info">{{ _("Пул создан в EVI вручную и не под управлением консоли: у него нет квоты и приоритета. «Взять под управление» записывает его в seed — затем задайте квоту.") }}</div>{% endif %}
+{% if not row.in_evi %}<div class="msg warn">{{ _("Пула ещё нет в EVI: служба учёта создаст его в течение 5 минут (или у служебного токена нет права Pool.Allocate — «Компоненты» → «Кластер EVI» → «Применить повторно»).") }}</div>{% endif %}
+{% for e in errors %}<div class="msg warn">{{ e }}</div>{% endfor %}
+<div class="quota-grid">
+  {% for x in row.res %}<div class="card">
+    <div class="small muted">{{ x.head }}</div>
+    {% if x.quota %}<div>{{ _("<b>{used}</b> из {quota}", used=x.used, quota=x.quota) }}</div>{{ m.meter(x.pct if x.pct <= 100 else 100, warn=pool.alert_pct or 90, crit=100) }}{% if x.state == "crit" %}<div class="badge crit">{{ _("больше квоты") }}</div>{% elif x.state == "warn" %}<div class="badge warn">{{ _("у порога оповещения") }}</div>{% endif %}
+    {% else %}<div><b>{{ x.used }}</b></div><div class="small muted">{{ _("без ограничения") }}</div>{% endif %}
+  </div>{% endfor %}
+  <div class="card"><div class="small muted">{{ _("Приоритет процессора") }}</div><div><b>{{ row.priority }}</b></div>{% if pool.cpuunits %}<div class="small muted">{{ _("вес гостей {cpuunits}", cpuunits=pool.cpuunits) }}</div>{% endif %}<div class="small muted">{{ _("порог оповещения {alert_pct} %", alert_pct=pool.alert_pct or 90) }}</div></div>
+</div>
+{% if reserved %}<div class="msg info">{{ _("Создаются (учтены в квоте, пока EVI их не покажет):") }} {% for r in reserved %}{{ _("ВМ {vmid}", vmid=r.vmid) }}{% if not loop.last %}, {% endif %}{% endfor %}.</div>{% endif %}
+{% if subs %}
+<div class="card"><h2>{{ _("Вложенные пулы") }}</h2>
+  <div class="tablewrap"><table class="ptree"><tr><th>{{ _("Пул") }}</th><th>{{ _("Гостей") }}</th><th>vCPU</th><th>{{ _("Память") }}</th><th>{{ _("Диск") }}</th><th>{{ _("Приоритет") }}</th></tr>
+  {% for r in subs %}<tr><td class="d{{ (r.depth - row.depth - 1)|data }}"><a href="{{ r.url|data }}">{{ r.name }}</a>{% if not r.managed %} {{ _('<span class="pill">внешний</span>') }}{% endif %}</td><td>{{ r.guests }}</td>{% for x in r.res[:3] %}<td class="small">{{ x.used }}{% if x.quota %} {{ _("из {quota}", quota=x.quota) }}{% endif %}</td>{% endfor %}<td>{{ r.priority }}</td></tr>{% endfor %}
+  </table></div>
+</div>{% endif %}
+<div class="card"><h2>{{ _("Гости") }}</h2>
+  {% if guests %}
+  <div class="tablewrap"><table><tr><th>{{ _("Имя") }}</th><th>{{ _("Состояние") }}</th><th>{{ _("Узел") }}</th>{% if subs %}<th>{{ _("Пул") }}</th>{% endif %}<th>vCPU</th><th>{{ _("Память") }}</th><th>{{ _("Диск") }}</th></tr>
+  {% for g in guests %}<tr><td><a href="/guests/{{ cluster|data }}/{{ g.vmid|data }}">{{ g.name or (_("ВМ {vmid}", vmid=g.vmid)) }}</a>{% if g.template %} {{ _('<span class="pill">шаблон</span>') }}{% endif %}</td><td>{{ m.vmstate(g.status) }}</td><td class="mono small">{{ g.node }}</td>{% if subs %}<td class="small">{{ g.pool }}</td>{% endif %}
+    {% if g.need %}<td>{{ g.need.vcpus }}</td><td>{{ g.need.memory_gib }}</td><td>{{ g.need.disk_gib }}</td>{% else %}<td colspan="3" class="muted small">{{ _("конфигурация не прочитана") }}</td>{% endif %}</tr>{% endfor %}
+  </table></div>
+  {% else %}{{ m.empty(_("В пуле нет гостей.")) }}{% endif %}
+  {% if may_move and movable %}
+  <form method="post" action="{{ url|data }}/move" class="inline-form">{{ m.csrf_field(csrf) }}
+    <label>{{ _("Переместить сюда") }} <select name="vmid" multiple size="6">{% for g in movable %}<option value="{{ g.vmid|data }}">{{ g.name or (_("ВМ {vmid}", vmid=g.vmid)) }} ({{ g.vmid }}){% if g.pool %} {{ _("— из «{pool}»", pool=g.pool) }}{% endif %}</option>{% endfor %}</select></label>
+    <button class="primary">{{ _("Переместить") }}</button>
+    <p class="small muted">{{ _("Квота этого пула и пулов выше него проверяется до переноса. Многих гостей удобнее отметить галочками в «Виртуальные машины».") }}</p>
+  </form>{% endif %}
+</div>
+{% if may_manage and row.managed %}
+<div class="card danger"><h2>{{ _("Удалить пул") }}</h2>
+  <p class="small">{{ _("Удаляется только пустой пул: без гостей и вложенных пулов. Пул удаляется из seed (с копией предыдущей версии) и из EVI.") }}</p>
+  <form method="post" action="{{ url|data }}/delete" class="inline-form">{{ m.csrf_field(csrf) }}<label>{{ _("Имя пула для подтверждения") }} <input type="text" name="confirm" autocomplete="off" required></label><button class="danger"{% if busy %} disabled{% endif %}>{{ _("Удалить") }}</button></form>
+</div>{% endif %}
+{% endblock %}

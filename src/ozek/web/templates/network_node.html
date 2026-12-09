@@ -1,0 +1,97 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% import "parts/fw_macros.html" as fw with context %}
+{% block content %}
+{{ m.header(title, _("Мосты, агрегаты, VLAN и MTU узла; межсетевой экран узла."), help) }}
+{% include "parts/cm_tabs.html" %}
+<p class="small"><a href="{{ base|data }}/nodes">{{ _("← Узлы кластера {cluster}", cluster=cluster) }}</a> · <a href="/nodes/{{ cluster|data }}/{{ node|data }}">{{ _("Узел в разделе «Узлы»") }}</a></p>
+{% for e in errors or [] %}<div class="msg warn">{{ _("API кластера: {e}", e=e) }}</div>{% endfor %}
+{% set may = can("network.manage", cluster) %}
+
+<div class="card"><h2>{{ _("Применение") }}</h2>
+  {% if net_error %}<div class="msg warn">{{ _("Состояние применения не получено: {net_error}. Изменения можно готовить, применить их можно, когда узел ответит по SSH.", net_error=net_error) }}</div>{% endif %}
+  {% if net_state.armed %}<div class="msg warn">{{ _("Изменение {last} применено и ждёт подтверждения — без него узел вернётся к прежней сети сам.", last=(net_state.last or {}).stamp) }}</div>{% endif %}
+  {% if net_state.pending %}
+    <p>{{ _("Отложенные изменения (будут записаны в /etc/network/interfaces):") }}</p>
+    <pre class="diff">{% for line in (net_state.diff or "").splitlines() %}<span class="{{ ('add' if line.startswith('+') and not line.startswith('+++') else ('del' if line.startswith('-') and not line.startswith('---') else ''))|data }}">{{ line }}</span>
+{% endfor %}</pre>
+    {% if may %}<div class="actions">
+      <form method="post" action="{{ base|data }}/nodes/{{ node|data }}/apply" class="inline" data-confirm="{{ _('Применить сеть узла {node}? Если связь с узлом пропадёт, через пару минут он сам вернётся к прежней сети.', node=node) }}">{{ m.csrf_field(csrf) }}<button class="primary">{{ _("Применить с автоматическим откатом") }}</button></form>
+      <form method="post" action="{{ base|data }}/nodes/{{ node|data }}/revert" class="inline" data-confirm="{{ _('Отменить отложенные изменения сети узла?') }}">{{ m.csrf_field(csrf) }}<button>{{ _("Отменить отложенные") }}</button></form>
+    </div>{% endif %}
+  {% elif not net_error %}<p class="small muted">{{ _("Отложенных изменений нет.") }}</p>{% endif %}
+  {% set last = net_state.last or {} %}
+  {% if last.stamp %}<p class="small">{{ _('Последнее применение: <span class="mono">{stamp}</span> — {get}', stamp=last.stamp, get={"applying": _("переключение сети не закончено"), "applied": _("ждёт подтверждения"), "confirmed": _("подтверждено"), "rolled back": _("откат выполнен"), "rolled back (automatically)": _("автоматический откат (не подтверждено)"), "failed": _("не применилось")}.get(last.state, last.state)) }}{% if last.error %} <span class="crit-text">{{ last.error }}</span>{% endif %}</p>{% endif %}
+  {% if may and net_state.backups %}<details><summary>{{ _("Вернуть одну из прежних конфигураций") }}</summary>
+    <ul class="small">{% for b in net_state.backups|reverse %}<li>{{ _('<span class="mono">{b}</span> — до применения в это время', b=b) }}
+      <form method="post" action="{{ base|data }}/nodes/{{ node|data }}/rollback" class="inline" data-confirm="{{ _('Вернуть сеть узла {node} к конфигурации до {b}? Применится сразу.', node=node, b=b) }}">{{ m.csrf_field(csrf) }}<input type="hidden" name="stamp" value="{{ b|data }}"><button class="small danger">{{ _("Вернуть") }}</button></form></li>{% endfor %}</ul>
+  </details>{% endif %}
+</div>
+
+<div class="card"><h2>{{ _("Интерфейсы") }}</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>{{ _("Интерфейс") }}</th><th>{{ _("Вид") }}</th><th>{{ _("Порты / родитель") }}</th><th>{{ _("Адрес") }}</th><th>{{ _("Шлюз") }}</th><th>MTU</th><th>{{ _("Автозапуск") }}</th><th>{{ _("Активен") }}</th><th>{{ _("Комментарий") }}</th><th></th></tr></thead>
+    <tbody>{% for i in ifaces %}<tr{% if edit and edit.iface == i.iface %} class="selected"{% endif %}>
+      <td class="mono">{{ i.iface }}{% if i.iface == mgmt %} {{ _('<span class="badge ok">управление</span>') }}{% endif %}</td>
+      <td>{{ types.get(i.type, i.type) }}{% if i.type == "bond" and i.bond_mode %} <span class="small">{{ i.bond_mode }}</span>{% endif %}{% if i.type == "bridge" and i.bridge_vlan_aware %} <span class="small">VLAN-aware</span>{% endif %}</td>
+      <td class="mono small">{{ i.bridge_ports or i.slaves or i["vlan-raw-device"] or "—" }}{% if i["vlan-id"] %} VLAN {{ i["vlan-id"] }}{% endif %}</td>
+      <td class="mono small">{{ i.cidr or i.address or "—" }}</td><td class="mono small">{{ i.gateway or "—" }}</td>
+      <td>{{ i.mtu or "—" }}</td><td>{{ _("да") if i.autostart else _("нет") }}</td>
+      <td>{% if i.active %}{{ m.badge("ok", _("да")) }}{% elif i.type == "eth" %}{{ m.badge("muted", _("нет")) }}{% else %}{{ m.badge("warn", _("после применения")) }}{% endif %}</td>
+      <td class="small">{{ (i.comments or "")|data }}</td>
+      <td class="acts">{% if may %}<a class="small" href="{{ base|data }}/nodes/{{ node|data }}?iface={{ i.iface|data }}#iface-form">{{ _("Изменить") }}</a>
+        {% if i.iface != mgmt and i.type != "eth" %}<form method="post" action="{{ base|data }}/nodes/{{ node|data }}/ifaces/delete" class="inline" data-confirm="{{ _('Удалить {iface} (отложенно, до применения)?', iface=i.iface) }}">{{ m.csrf_field(csrf) }}<input type="hidden" name="iface" value="{{ i.iface|data }}"><button class="small danger">{{ _("Удалить") }}</button></form>{% endif %}{% endif %}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% if may %}<p class="small">{{ _("Новый:") }} <a href="{{ base|data }}/nodes/{{ node|data }}?new=bridge#iface-form">{{ _("мост") }}</a> · <a href="{{ base|data }}/nodes/{{ node|data }}?new=bond#iface-form">{{ _("агрегат") }}</a> · <a href="{{ base|data }}/nodes/{{ node|data }}?new=vlan#iface-form">VLAN</a></p>{% endif %}
+</div>
+
+{% if may and (edit or new_type) %}
+{% set e = edit or {} %}{% set t = e.type or new_type %}
+<div class="card" id="iface-form"><h2>{% if edit %}{{ types.get(t, t) }} <span class="mono">{{ e.iface }}</span>{% else %}{% set said = types.get(t, t)|t %}{{ _("Новый {get}", get=(said[:1]|lower ~ said[1:]) if said[1:2].islower() else said) }}{% endif %} <a class="small" href="{{ base|data }}/nodes/{{ node|data }}">{{ _("отмена") }}</a></h2>
+  {% if edit and e.iface == mgmt %}<div class="msg info">{{ _("Этот интерфейс несёт адрес управления узла: адрес и префикс не меняются (это делается вместе с seed); порты, MTU и агрегат — можно, применение с автоматическим откатом.") }}</div>{% endif %}
+  <form method="post" action="{{ base|data }}/nodes/{{ node|data }}/ifaces">{{ m.csrf_field(csrf) }}<input type="hidden" name="type" value="{{ t|data }}">
+    <div class="formgrid">
+      <div><label for="i-n">{{ _("Имя") }}</label><input type="text" id="i-n" name="iface" value="{{ (e.iface or '')|data }}" {% if edit %}readonly{% endif %} required class="mono" placeholder="{{ {'bridge': 'vmbr1', 'bond': 'bond0', 'vlan': 'vmbr0.20'}.get(t, '') }}"></div>
+      <div><label for="i-c">{{ _("Адрес/префикс") }}</label><input type="text" id="i-c" name="cidr" value="{{ (e.cidr or '')|data }}" class="mono" placeholder="10.30.0.11/24"{% if edit and e.iface == mgmt %} readonly{% endif %}></div>
+      <div><label for="i-g">{{ _("Шлюз") }}</label><input type="text" id="i-g" name="gateway" value="{{ (e.gateway or '')|data }}" class="mono"{% if edit and e.iface == mgmt %} readonly{% endif %}></div>
+      <div><label for="i-m">MTU</label><input type="number" id="i-m" name="mtu" min="576" max="9216" value="{{ (e.mtu or '')|data }}" placeholder="1500"></div>
+      {% if t == "bridge" %}
+      <div><label for="i-p">{{ _("Порты моста") }}</label><input type="text" id="i-p" name="bridge_ports" value="{{ (e.bridge_ports or '')|data }}" class="mono" list="node-ports" placeholder="bond0"></div>
+      <div><label for="i-v">{{ _("VLAN моста (VLAN-aware)") }}</label><input type="text" id="i-v" name="bridge_vids" value="{{ (e.bridge_vids or '')|data }}" class="mono" placeholder="2-4094"></div>
+      {% elif t == "bond" %}
+      <div><label for="i-s">{{ _("Порты агрегата") }}</label><input type="text" id="i-s" name="slaves" value="{{ (e.slaves or '')|data }}" class="mono" required placeholder="eno1 eno2"></div>
+      <div><label for="i-bm">{{ _("Режим") }}</label><select id="i-bm" name="bond_mode">{% for b in bond_modes %}<option{% if (e.bond_mode or "active-backup") == b %} selected{% endif %}>{{ b }}</option>{% endfor %}</select></div>
+      <div><label for="i-h">{{ _("Хеширование (802.3ad, balance-xor)") }}</label><select id="i-h" name="bond_xmit_hash_policy">{% for h in hash_policies %}<option{% if (e.bond_xmit_hash_policy or "layer3+4") == h %} selected{% endif %}>{{ h }}</option>{% endfor %}</select></div>
+      <div><label for="i-pr">{{ _("Основной порт (active-backup)") }}</label><input type="text" id="i-pr" name="bond_primary" value="{{ (e["bond-primary"] or '')|data }}" class="mono"></div>
+      {% elif t == "vlan" %}
+      <div><label for="i-r">{{ _("Родительский интерфейс") }}</label><input type="text" id="i-r" name="vlan_raw_device" value="{{ (e["vlan-raw-device"] or '')|data }}" class="mono" list="node-ports" placeholder="{{ _('пусто для имени вида vmbr0.20') }}"></div>
+      <div><label for="i-vid">{{ _("Номер VLAN") }}</label><input type="number" id="i-vid" name="vlan_id" min="1" max="4094" value="{{ (e["vlan-id"] or '')|data }}"></div>
+      {% endif %}
+      <div><label for="i-cm">{{ _("Комментарий") }}</label><input type="text" id="i-cm" name="comments" value="{{ (e.comments or '')|data }}" maxlength="200"></div>
+    </div>
+    {% if t == "bridge" %}<label class="inline-chk"><input type="checkbox" name="bridge_vlan_aware" value="1"{% if e.bridge_vlan_aware %} checked{% endif %}> {{ _("VLAN-aware (VLAN адаптеров ВМ через этот мост)") }}</label>{% endif %}
+    <label class="inline-chk"><input type="checkbox" name="autostart" value="1"{% if not edit or e.autostart %} checked{% endif %}> {{ _("включать при загрузке") }}</label>
+    <div class="actions"><button class="primary">{{ _("Сохранить (отложенно)") }}</button></div>
+    <datalist id="node-ports">{% for p in ports %}<option value="{{ p|data }}">{% endfor %}</datalist>
+  </form>
+</div>
+{% endif %}
+
+<div class="card" id="firewall"><h2>{{ _("Межсетевой экран узла") }}</h2>
+  <p class="small muted">{{ _("Правила узла добавляются к правилам кластера и действуют только на этом узле.") }}</p>
+  {% if may %}<form method="post" action="{{ base|data }}/nodes/{{ node|data }}/firewall/options">{{ m.csrf_field(csrf) }}
+    <div class="formgrid">
+      <div><label for="f-li">{{ _("Журнал входящих") }}</label><select id="f-li" name="log_level_in">{% for l in log_levels %}<option{% if (fwopts.log_level_in or "nolog") == l %} selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+      <div><label for="f-lo">{{ _("Журнал исходящих") }}</label><select id="f-lo" name="log_level_out">{% for l in log_levels %}<option{% if (fwopts.log_level_out or "nolog") == l %} selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+    </div>
+    <label class="inline-chk"><input type="checkbox" name="enable" value="1"{% if fwopts.enable is none or fwopts.enable %} checked{% endif %}> {{ _("экран узла включён (действует, когда включён экран кластера)") }}</label>
+    <label class="inline-chk"><input type="checkbox" name="nosmurfs" value="1"{% if fwopts.nosmurfs is none or fwopts.nosmurfs %} checked{% endif %}> {{ _("отбрасывать smurf-пакеты") }}</label>
+    <label class="inline-chk"><input type="checkbox" name="tcpflags" value="1"{% if fwopts.tcpflags %} checked{% endif %}> {{ _("отбрасывать недопустимые сочетания флагов TCP") }}</label>
+    <div class="actions"><button>{{ _("Сохранить параметры") }}</button></div>
+  </form>{% endif %}
+  {{ fw.rules_table(fwrules, rules_base, csrf, base ~ "/nodes/" ~ node, edit_rule.pos if edit_rule else None) }}
+  {% if may %}{{ fw.rule_form(edit_rule, rules_base, csrf, "node", group_names, macros, refs, actions, log_levels, base ~ "/nodes/" ~ node) }}{% endif %}
+</div>
+{% endblock %}

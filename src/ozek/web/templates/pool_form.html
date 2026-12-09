@@ -1,0 +1,30 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Новый пул ресурсов") if creating else _("Пул {name}", name=name), _("Квота ограничивает, сколько пул может выделить своим гостям и гостям вложенных пулов; пустое поле — без ограничения."), help) }}
+<form method="post" action="{{ ('/pools/new' if creating else url ~ '/edit')|data }}" class="card">{{ m.csrf_field(csrf) }}
+  <div class="formgrid">
+  {% if creating %}
+    <div class="field"><label>{{ _("Где создать") }}
+      <select name="parent_choice" id="parent_choice" required>{% for c, p in parents %}<option value="{{ c|data }}|{{ (p or '')|data }}"{% if c == cluster and (p or '') == values.parent %} selected{% endif %}>{% if clusters|length > 1 %}{{ c }}: {% endif %}{{ p ~ " / …" if p else _("верхний уровень") }}</option>{% endfor %}</select></label>
+      <div class="hint">{{ _("Пул верхнего уровня кластера или вложенный (до трёх уровней).") }}</div>
+      {% if errors.parent %}<div class="err">{{ errors.parent }}</div>{% endif %}{% if errors.cluster %}<div class="err">{{ errors.cluster }}</div>{% endif %}
+      <input type="hidden" name="cluster" value="{{ cluster|data }}"><input type="hidden" name="parent" value="{{ values.parent|data }}"></div>
+    <div class="field"><label>{{ _("Имя") }} <input type="text" name="leaf" value="{{ values.leaf|data }}" required maxlength="32" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,31}" autocomplete="off"></label>
+      <div class="hint">{{ _("Латиница, цифры, «.», «_», «-». Имя пула в EVI; потом не меняется.") }}</div>{% if errors.leaf %}<div class="err">{{ errors.leaf }}</div>{% endif %}</div>
+  {% endif %}
+    <div class="field"><label>{{ _("Описание") }} <input type="text" name="title" value="{{ values.title|data }}" maxlength="200"></label>
+      <div class="hint">{{ _("Комментарий пула в EVI.") }}</div>{% if errors.title %}<div class="err">{{ errors.title }}</div>{% endif %}</div>
+    <div class="field"><label>{{ _("Приоритет процессора") }} <select name="priority">
+      {% for v, t in [("", _("не задан — гости сохраняют свой вес")), ("low", _("низкий (50)")), ("normal", _("обычный (100)")), ("high", _("высокий (200)")), ("custom", _("свой вес"))] %}<option value="{{ v|data }}"{% if (values.priority or "") == v %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></label>
+      <label>{{ _("Свой вес (1–10000)") }} <input type="number" name="weight" min="1" max="10000" value="{{ values.weight|data }}"></label>
+      <div class="hint">{{ _("Вес процессора (cpuunits) каждого гостя пула; вложенный пул без приоритета берёт приоритет пула выше.") }}</div>{% if errors.priority %}<div class="err">{{ errors.priority }}</div>{% endif %}{% if errors.weight %}<div class="err">{{ errors.weight }}</div>{% endif %}</div>
+    {% for k in keys %}<div class="field"><label>{{ _("Квота: {titles}", titles=titles[k]) }}{% if k in ("memory_gib", "disk_gib") %}{{ _(", ГиБ") }}{% endif %} <input type="number" name="q_{{ k|data }}" min="1" value="{{ values['q_' ~ k]|data }}"></label>
+      {% if errors['q_' ~ k] %}<div class="err">{{ errors['q_' ~ k] }}</div>{% endif %}</div>{% endfor %}
+    <div class="field"><label>{{ _("Порог оповещения, %") }} <input type="number" name="alert_pct" min="50" max="100" value="{{ values.alert_pct|data }}"></label>
+      <div class="hint">{{ _("Оповещение «Пул ресурсов у предела квоты», когда занято столько процентов какой-либо квоты.") }}</div>{% if errors.alert_pct %}<div class="err">{{ errors.alert_pct }}</div>{% endif %}</div>
+  </div>
+  <div class="actions"><button class="primary">{{ _("Создать") if creating else _("Сохранить") }}</button> <a href="{{ url|data }}">{{ _("Отмена") }}</a></div>
+</form>
+{% endblock %}

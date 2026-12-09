@@ -1,0 +1,40 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Оповещения"), _("Активные проблемы и история. Оповещение формируется автоматически по правилам ниже и закрывается само, когда проблема устранена."),
+  _("Уведомления отправляются на почту и/или webhook из «Настроек»: при появлении, при повышении важности, повторно раз в заданное число часов, пока проблема не устранена, и при устранении.\n«Подтвердить» означает, что проблема взята в работу: повторные уведомления по ней прекращаются, но оповещение остаётся активным до устранения.")) }}
+{% if api_note %}<div class="msg warn">{{ api_note|t }}</div>{% endif %}
+{% if not monitor %}<div class="msg warn">{{ _("Служба мониторинга недоступна — оповещения не формируются.") }}</div>{% endif %}
+<div class="card">
+  <h2>{{ _("Активные ({active_alerts})", active_alerts=active_alerts|length) }}</h2>
+  {% if active_alerts %}
+  <table><tr><th>{{ _("Важность") }}</th><th>{{ _("Оповещение") }}</th><th>{{ _("Объект") }}</th><th>{{ _("Начало") }}</th><th>{{ _("Подтверждение") }}</th></tr>
+  {% for a in active_alerts %}<tr><td>{{ m.badge(a.severity) }}</td><td><a href="/alerts/{{ a.id|data }}">{{ a.title }}</a><div class="small muted">{{ a.message }}</div></td><td class="mono small">{{ a.key }}</td>
+    <td class="nowrap">{{ a.first_ts|ts }}<div class="small muted">{{ (a.last_ts - a.first_ts)|dur }}</div></td>
+    <td>{% if a.acked_by %}<span class="small">{{ a.acked_by }}, {{ a.acked_ts|ts }}{% if a.ack_comment %}: {{ a.ack_comment }}{% endif %}</span>{% else %}
+      <form method="post" action="/alerts/{{ a.id|data }}/ack" class="row">{{ m.csrf_field(csrf) }}<input type="text" name="comment" placeholder="{{ _('комментарий (необязательно)') }}" aria-label="{{ _('Комментарий') }}"><button>{{ _("Подтвердить", _ctx="alert") }}</button></form>{% endif %}</td></tr>{% endfor %}
+  </table>
+  {% else %}{{ m.empty(_("Активных оповещений нет.")) }}{% endif %}
+</div>
+<div class="card">
+  <h2>{{ _("История") }}</h2>
+  <form method="get" class="row"><label class="inline-chk">{{ _("За") }} <select name="days" data-autosubmit>{% for d in [1, 7, 30, 90] %}<option value="{{ d|data }}"{% if days == d %} selected{% endif %}>{{ _("{d} дн.", d=d) }}</option>{% endfor %}</select></label><button>{{ _("Показать") }}</button></form>
+  {% if history %}
+  <table><tr><th>{{ _("Важность") }}</th><th>{{ _("Оповещение") }}</th><th>{{ _("Объект") }}</th><th>{{ _("Начало") }}</th><th>{{ _("Устранено") }}</th><th>{{ _("Длительность") }}</th></tr>
+  {% for a in history %}<tr><td>{{ m.badge(a.severity) }}</td><td><a href="/alerts/{{ a.id|data }}">{{ a.title }}</a></td><td class="mono small">{{ a.key }}</td><td class="nowrap">{{ a.first_ts|ts }}</td>
+    <td class="nowrap">{{ a.resolved_ts|ts if a.resolved_ts else _("активно") }}</td><td>{{ ((a.resolved_ts or a.last_ts) - a.first_ts)|dur }}</td></tr>{% endfor %}
+  </table>
+  {% else %}{{ m.empty(_("За период оповещений не было.")) }}{% endif %}
+</div>
+<div class="card" id="rules">
+  <h2>{{ _("Правила") }}</h2>
+  {% if rules %}
+  <table><tr><th>{{ _("Правило") }}</th><th>{{ _("Важность") }}</th><th>{{ _("Описание") }}</th><th>{{ _("Пороги") }}</th></tr>
+  {% for r in rules %}<tr><td><b>{{ r.title }}</b><div class="mono small muted">{{ r.id }}</div></td><td>{{ m.badge(r.severity) }}</td><td class="small">{{ r.description }}</td>
+    <td class="small">{% for k in r.settings or [] %}{% set val = settings.thresholds[k] if settings.thresholds and k in settings.thresholds else none %}<div><span class="mono">{{ k }}</span> = {% if val is sameas true %}{{ _("включено") }}{% elif val is sameas false %}{{ _("выключено") }}{% elif val is none %}—{% else %}{{ val }}{% endif %}</div>{% endfor %}</td></tr>{% endfor %}
+  </table>
+  <p class="small"><a href="/settings#thresholds">{{ _("Изменить пороги и переключатели →") }}</a></p>
+  {% else %}{{ m.empty(_("Правила недоступны.")) }}{% endif %}
+</div>
+{% endblock %}

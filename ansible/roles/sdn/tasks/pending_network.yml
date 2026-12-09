@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Before an SDN apply of the cluster (`pvesh set /cluster/sdn`, run on its head): the platform's apply reloads the
+# network of every node and commits its pending configuration on the way (/etc/network/interfaces.new) — without the
+# automatic rollback of «Сеть узлов» (docs/ru/NETWORK.md §3). Found by the system test of 1.12.0: a bridge staged on
+# the node's page went live with the acceptance's SDN apply. The console and `tulpar ipam` refuse the same way.
+- name: SDN | pending changes of the nodes' own network (an SDN apply would commit them)
+  ansible.builtin.shell: |
+    set -o pipefail
+    f=/etc/network/interfaces.new
+    if [ -e "$f" ] && ! cmp -s /etc/network/interfaces "$f"; then
+      diff -u /etc/network/interfaces "$f" | head -n 30
+      exit 3
+    fi
+  args:
+    executable: /bin/bash
+  delegate_to: "{{ item }}"
+  loop: "{{ (tulpar | tulpar_cluster_of(inventory_hostname) or {}).nodes | default([inventory_hostname], true) }}"
+  register: sdn_r_pending_net
+  changed_when: false
+  failed_when: sdn_r_pending_net.rc not in [0, 3]
+  check_mode: false
+
+- name: SDN | no node's pending network goes live with the SDN apply
+  ansible.builtin.assert:
+    that: sdn_pending_nodes | length == 0
+    fail_msg: >-
+      На узлах {{ sdn_pending_nodes | join(', ') }} есть отложенные изменения сети узла (/etc/network/interfaces.new):
+      применение SDN включило бы их без автоматического отката. Примените их в консоли («Сеть» → узел → «Применить с
+      автоматическим откатом») или отмените («Отменить отложенные»), затем повторите.
+    quiet: true
+  vars:
+    sdn_pending_nodes: "{{ sdn_r_pending_net.results | selectattr('rc', 'equalto', 3) | map(attribute='item') | list }}"

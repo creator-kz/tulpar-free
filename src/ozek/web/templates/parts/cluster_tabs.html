@@ -1,0 +1,10 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{# The tabs of a cluster (docs/STAGE18.md §3): Сводка, Мониторинг, Настройка (HA, DRS, сеть, межсетевой экран),
+   Права, Узлы, ВМ, Хранилища, Сети — the console's pages filtered by the cluster. Needs: ccluster, tab. -#}
+{% set cbase = "/clusters/" ~ ccluster %}
+<nav class="tabs objtabs" aria-label="{{ _('Разделы кластера') }}">
+  {% for t, title, href in [("summary", _("Сводка"), cbase), ("monitor", _("Мониторинг"), "/monitoring?cluster=" ~ ccluster), ("perms", _("Права"), cbase ~ "?tab=perms"), ("nodes", _("Узлы"), "/nodes?cluster=" ~ ccluster), ("vms", _("ВМ"), "/guests?cluster=" ~ ccluster), ("storages", _("Хранилища"), "/storages?cluster=" ~ ccluster), ("network", _("Сети"), "/network/" ~ ccluster ~ "/sdn")] %}
+  <a href="{{ href|data }}"{% if tab == t %} class="active" aria-current="page"{% endif %}>{{ title }}</a>
+  {% endfor %}
+  <span class="tabs-end">{% for title, href, page in [(_("Группы доступности (HA)"), "/availability?cluster=" ~ ccluster, "availability"), (_("DRS"), "/drs/" ~ ccluster, "drs"), (_("Межсетевой экран"), "/network/" ~ ccluster ~ "/firewall", "network")] if has_page(page) %}<a href="{{ href|data }}">{{ title }}</a>{% endfor %}</span>
+</nav>

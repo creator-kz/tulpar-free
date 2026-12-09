@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+sdn_apply: true
+# `tulpar fabric apply` (docs/STAGE3.md §3): the SDN fabric of the cluster from components.sdn.fabric_model
+sdn_cli: tulpar
+# start frr.service on the nodes of a cluster with the fabric (PVE also starts it when it applies the SDN config);
+# false only where FRR cannot run at all (the userland PVE test containers: no IPv6/VRF in the build host kernel)
+sdn_frr_start: true
+# wait for the cluster-wide network reload after `pvesh set /cluster/sdn` and require it to succeed
+sdn_reload_wait_s: 600
+sdn_reload_must_succeed: true

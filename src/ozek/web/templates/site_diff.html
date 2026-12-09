@@ -1,0 +1,9 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<p class="small"><a href="/site">{{ _("← Площадка") }}</a></p>
+{{ m.header(_("Изменения seed"), _("Сравнение версии {name} с текущим seed.", name=name)) }}
+<div class="card">{% if lines %}<pre class="log">{% for l in lines %}{{ l }}
+{% endfor %}</pre>{% else %}{{ m.empty(_("Версии совпадают.")) }}{% endif %}</div>
+{% endblock %}

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BUSL-1.1
+[Unit]
+Description=Tulpar first boot: node certificates, controller key, secrets
+# 1.22.0: no web service of the base system makes the node's keys any more (docs/STAGE22.md) — the post step makes the
+# missing ones (tulpar.pvecerts)
+After=pve-cluster.service tulpar-firstboot-identity.service
+Requires=pve-cluster.service
+Before=ozek.service ozek-monitor.service tulpar-autodeploy.service
+ConditionPathExists=!/var/lib/tulpar/.post-done
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/tulpar firstboot post
+StandardOutput=journal+console
+
+[Install]
+WantedBy=multi-user.target

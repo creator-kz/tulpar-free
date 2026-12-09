@@ -1,0 +1,35 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Журнал безопасности"), _("Все события консоли и API: входы и выходы, изменения, отказы в доступе, задания, просмотры. Записи связаны цепочкой HMAC — удаление, вставка или правка записи обнаруживаются проверкой целостности.")) }}
+<div class="tabs">{{ _('<a href="/journal">Действия с компонентами</a><a href="/audit" class="active" aria-current="page">Все события</a>') }}</div>
+<form method="get" class="card">
+  <div class="formgrid">
+    <div class="field"><label for="u">{{ _("Пользователь") }}</label><input id="u" type="text" name="user" value="{{ q.user|data }}" placeholder="ivanov@corp"></div>
+    <div class="field"><label for="a">{{ _("Действие") }}</label><input id="a" type="text" name="action" value="{{ q.action|data }}" placeholder="login, POST /k8s"></div>
+    <div class="field"><label for="r">{{ _("Результат") }}</label><select id="r" name="result"><option value="">{{ _("любой") }}</option>{% for v, t in [("ok", _("успешно")), ("failed", _("ошибка")), ("denied", _("отказано")), ("started", _("начато"))] %}<option value="{{ v|data }}"{% if q.result == v %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="c">{{ _("Категория") }}</label><select id="c" name="cat"><option value="">{{ _("все") }}</option>{% for v, t in [("audit", _("аудит")), ("job", _("задания")), ("alert", _("оповещения")), ("log", _("ошибки служб"))] %}<option value="{{ v|data }}"{% if q.cat == v %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="s">{{ _("С даты") }}</label><input id="s" type="date" name="since" value="{{ q.since|data }}"></div>
+    <div class="field"><label for="t">{{ _("По дату") }}</label><input id="t" type="date" name="until" value="{{ q.until|data }}"></div>
+    <div class="field"><label for="x">{{ _("Текст") }}</label><input id="x" type="text" name="text" value="{{ q.text|data }}"></div>
+  </div>
+  <div class="actions"><button class="primary">{{ _("Показать") }}</button>{{ _('<a class="button" href="/audit">Сбросить</a>') }}
+    <a class="button" href="/audit/export.csv?{{ request_qs|data }}">CSV</a><a class="button" href="/audit/export.json?{{ request_qs|data }}">JSON</a></div>
+</form>
+<div class="card">
+  <form method="post" action="/audit/verify" class="inline-form">{{ m.csrf_field(csrf) }}<button>{{ _("Проверить целостность") }}</button>
+  {% if verify %}{% if verify.ok %}{{ _('<span class="badge ok">цепочка не нарушена</span> <span class="small">{records} записей</span>', records=verify.records) }}{% else %}{{ _('<span class="badge crit">нарушена</span> <span class="small">{reason} — {file}, строка {line}</span>', reason=verify.broken.reason, file=verify.broken.file, line=verify.broken.line) }}{% endif %}{% endif %}</form>
+  <p class="small muted">{{ _("Показано записей: {recs}", recs=recs|length) }}{% if recs|length >= 500 %} {{ _("(последние 500; полный список — в выгрузке)") }}{% endif %}.</p>
+  {% if recs %}
+  <div class="tablewrap"><table class="small">
+    <thead><tr><th>{{ _("Время (UTC)") }}</th><th>{{ _("Пользователь") }}</th><th>{{ _("Адрес") }}</th><th>{{ _("Событие") }}</th><th>{{ _("Объект") }}</th><th>{{ _("Результат") }}</th></tr></thead>
+    <tbody>{% for r in recs %}<tr{% if r.result in ("denied", "failed", "error") %} class="degraded"{% endif %}>
+      <td class="nowrap mono">{{ r.ts }}</td><td>{{ r.user or "—" }}{% if r.roles %}<div class="muted">{{ r.roles|join(", ") }}</div>{% endif %}</td><td class="mono">{{ r.ip or "" }}</td>
+      <td><span class="pill">{{ r.cat }}/{{ r.type }}</span> {{ r.action }}{% if r.reason %}<div class="muted">{{ r.reason }}</div>{% endif %}</td>
+      <td class="mono">{{ r.object or "" }}</td>
+      <td>{{ m.badge({"ok": "succeeded", "denied": "failed", "failed": "failed", "error": "failed", "started": "running"}.get(r.result, "unknown"), {"ok": _("успешно"), "denied": _("отказано"), "failed": _("ошибка"), "error": _("ошибка"), "started": _("начато")}.get(r.result, r.result or "—")) }}{% if r.status %} <span class="muted">{{ r.status }}</span>{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}{{ m.empty(_("Записей не найдено.")) }}{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,149 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<p class="small"><a href="/components">{{ _("← Компоненты") }}</a></p>
+<div class="pagehead">
+  <h1>{{ m.health(comp.health) }} {{ comp.title }} {{ m.badge(comp.state) }}</h1>
+  <p class="lead">{{ comp.desc }}</p>
+</div>
+<div class="tabs">{{ _('<a href="#state" class="active">Состояние</a><a href="#actions">Действия</a>') }}{% if fields %}<a href="#params">{{ _("Параметры") }}</a>{% endif %}<a href="#checks">{{ _("Проверки") }}</a>{% if guests %}<a href="#guests">{{ _("Виртуальные машины") }}</a>{% endif %}<a href="#history">{{ _("История") }}</a></div>
+
+{% if plan is not none %}
+<div class="card" id="plan">
+  <h2>{{ _("План: {value}", value={"enable": _("включение"), "reapply": _("повторное применение"), "disable": (_("полное удаление") if plan_mode == "purge" else _("отключение"))}[plan_action]) }}</h2>
+  {% for b in plan.blockers %}<div class="msg err">{{ _("Нельзя: {b}", b=b) }}</div>{% endfor %}
+  {% for w in plan.warnings %}<div class="msg warn">{{ _("Внимание: {w}", w=w) }}</div>{% endfor %}
+  {% if not plan.blockers %}
+    {% if not plan.warnings %}<div class="msg ok">{{ _("Препятствий нет.") }}</div>{% endif %}
+    <form method="post" action="/components/{{ comp.name|data }}/run"{% if plan_action == "disable" %} data-confirm="{{ _('Удалить компонент полностью? Данные будут уничтожены.') if plan_mode == 'purge' else _('Отключить компонент?') }}"{% endif %}>
+      {{ m.csrf_field(csrf) }}
+      <input type="hidden" name="action" value="{{ plan_action|data }}"><input type="hidden" name="mode" value="{{ plan_mode|data }}">
+      <input type="hidden" name="params_yaml" value="{{ params_yaml|data }}">
+      {% if params_yaml %}<details><summary>{{ _("Параметры, которые будут записаны в seed") }}</summary><pre class="mono">{{ params_yaml }}</pre></details>{% endif %}
+      {% if plan_action == "disable" and plan_mode == "purge" %}
+        <label for="confirm">{{ _("Для подтверждения введите «{name}»", name=comp.name) }}</label>
+        <input id="confirm" name="confirm" type="text" autocomplete="off" data-match="{{ comp.name|data }}" data-match-target="runbtn">
+      {% endif %}
+      <div class="actions"><button id="runbtn" class="{{ ('danger solid' if plan_action == 'disable' else 'primary')|data }}">{{ {"enable": _("Включить"), "reapply": _("Применить"), "disable": (_("Удалить полностью") if plan_mode == "purge" else _("Отключить"))}[plan_action] }}</button>
+      <a class="button" href="/components/{{ comp.name|data }}">{{ _("Отмена") }}</a></div>
+    </form>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="cols">
+<div class="card" id="state">
+  <h2>{{ _("Состояние") }}</h2>
+  <table class="kv">
+    <tr><th>{{ _("Состояние") }}</th><td>{{ m.badge(comp.state) }}{% if comp.mode == "purge" %} {{ _('<span class="small">удалён полностью</span>') }}{% endif %}</td></tr>
+    <tr><th>{{ _("Здоровье") }}</th><td>{{ m.health(comp.health) }} {{ {"ok": _("норма"), "warn": _("есть замечания"), "crit": _("авария"), "nodata": _("нет данных мониторинга"), "muted": _("компонент не используется")}[comp.health] }}</td></tr>
+    <tr><th>{{ _("Изменено") }}</th><td>{{ comp.since|ts }}{% if comp.user %} — {{ comp.user }}{% endif %}{% if comp.job %} — <a href="/jobs/{{ comp.job|data }}">{{ _("задание") }}</a>{% endif %}</td></tr>
+    <tr><th>{{ _("Включён в seed") }}</th><td>{{ _("да") if comp.seed_enabled else _("нет") }}</td></tr>
+    {% if comp.error %}<tr><th>{{ _("Ошибка") }}</th><td>{{ _('<span class="badge crit">ошибка</span> {error}', error=comp.error) }}</td></tr>{% endif %}
+  </table>
+</div>
+<div class="card">
+  <h2>{{ _("Зависимости") }}</h2>
+  {% if comp.depends_on %}<h3>{{ _("Зависит от") }}</h3><ul>{% for d in comp.depends_on %}<li><a href="/components/{{ d.name|data }}">{{ d.title }}</a> {{ m.badge("enabled" if d.enabled else "disabled") }} — <span class="small">{{ d.why }}</span></li>{% endfor %}</ul>{% endif %}
+  {% if comp.required_by %}<h3>{{ _("Нужен для") }}</h3><ul>{% for d in comp.required_by %}<li><a href="/components/{{ d.name|data }}">{{ d.title }}</a> {{ m.badge("enabled" if d.enabled else "disabled") }}</li>{% endfor %}</ul>{% endif %}
+  {% if not comp.depends_on and not comp.required_by %}{{ m.empty(_("Зависимостей нет.")) }}{% endif %}
+</div>
+</div>
+
+<div class="card" id="actions">
+  <h2>{{ _("Действия") }}</h2>
+  {% if busy %}<div class="msg info">{{ _("Выполняется:") }} <a href="/jobs/{{ busy.id|data }}">{{ busy.title }}</a>{{ _(". Действия станут доступны после её завершения.") }}</div>{% endif %}
+  <div class="cols">
+  <div>
+    <h3>{{ _("Проверить") }}</h3>
+    <p class="small muted">{{ _("Запускает проверки компонента (только чтение). Функциональные тесты создают и сразу удаляют временные объекты.") }}</p>
+    <form method="post" action="/components/{{ comp.name|data }}/check">{{ m.csrf_field(csrf) }}
+      <label class="inline-chk"><input type="checkbox" name="functional" value="1"> {{ _("с функциональными тестами") }}</label>
+      <button{% if busy %} disabled{% endif %}>{{ _("Проверить сейчас") }}</button></form>
+  </div>
+  {% if comp.can_toggle %}
+  <div>
+    {% if comp.state in ("enabled", "failed") %}
+    <h3>{{ _("Отключить") }}</h3>
+    <form method="post" action="/components/{{ comp.name|data }}/plan">{{ m.csrf_field(csrf) }}<input type="hidden" name="action" value="disable">
+      <label class="opt"><input type="radio" name="mode" value="disable" checked> {{ _("<b>Отключить</b> — ВМ останавливаются и снимаются с автозапуска, данные и настройки сохраняются.") }}</label>
+      <label class="opt"><input type="radio" name="mode" value="purge"> {{ _("<b>Удалить полностью</b> — ВМ, диски и объекты конфигурации уничтожаются. Необратимо.") }}</label>
+      <button class="danger"{% if busy %} disabled{% endif %}>{{ _("Проверить план отключения") }}</button></form>
+    {% endif %}
+    {% if comp.state in ("disabled", "failed") %}
+    <h3>{{ _("Включить") }}</h3>
+    <p class="small muted">{{ _("Параметры можно задать в разделе «Параметры» ниже; пустые поля — значения по умолчанию. Адреса ВМ берутся из закреплённых слотов площадки.") }}</p>
+    <form method="post" action="/components/{{ comp.name|data }}/plan">{{ m.csrf_field(csrf) }}<input type="hidden" name="action" value="enable">
+      {% for f in fields %}{% if f.value != "" %}<input type="hidden" name="f_{{ f.key|data }}" value="{{ f.value|data }}">{% if f.widget == "bool" %}<input type="hidden" name="f_{{ f.key|data }}__present" value="1">{% endif %}{% endif %}{% endfor %}
+      <button class="primary"{% if busy %} disabled{% endif %}>{{ _("Проверить план включения") }}</button></form>
+    {% endif %}
+  </div>
+  {% endif %}
+  </div>
+</div>
+
+{% if fields %}
+<div class="card" id="params">
+  <h2>{{ _("Параметры") }}</h2>
+  <p class="small muted">{{ _("Секция <code>components.{name}</code> seed. Пустое поле — значение по умолчанию. Сложные значения задаются в YAML (пример под полем). Изменения применяются кнопкой ниже: сначала показывается план, затем подтверждение.", name=comp.name) }}</p>
+  <form method="post" action="/components/{{ comp.name|data }}/plan">{{ m.csrf_field(csrf) }}
+    <input type="hidden" name="action" value="{{ ('reapply' if comp.state == 'enabled' else 'enable')|data }}">
+    <div class="formgrid">
+    {% for f in fields %}
+      <div class="field">
+        <label for="f_{{ f.key|data }}">{{ f.title }} <span class="muted small mono">{{ f.key }}</span></label>
+        {% if f.widget == "bool" %}
+          <input type="hidden" name="f_{{ f.key|data }}__present" value="1">
+          <label class="inline-chk"><input id="f_{{ f.key|data }}" type="checkbox" name="f_{{ f.key|data }}" value="1"{% if f.value %} checked{% endif %}> {{ _("включено") }}</label>
+        {% elif f.widget == "choice" %}
+          <select id="f_{{ f.key|data }}" name="f_{{ f.key|data }}"><option value="">{{ _("по умолчанию") }}</option>{% for c in f.choices %}<option value="{{ c|data }}"{% if f.value == c %} selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+        {% elif f.widget == "yaml" %}
+          <textarea id="f_{{ f.key|data }}" name="f_{{ f.key|data }}" rows="4" spellcheck="false" placeholder="{{ f.example or '' }}">{{ f.value|data }}</textarea>
+        {% elif f.widget == "int" %}
+          <input id="f_{{ f.key|data }}" type="number" name="f_{{ f.key|data }}" value="{{ f.value|data }}">
+        {% else %}
+          <input id="f_{{ f.key|data }}" type="text" name="f_{{ f.key|data }}" value="{{ f.value|data }}"{% if f.widget == "list" %} placeholder="{{ _('значения через запятую') }}"{% endif %}>
+        {% endif %}
+        <div class="hint">{{ f.desc }}</div>
+        {% if field_errors.get(f.key) %}<div class="err">{{ field_errors[f.key] }}</div>{% endif %}
+      </div>
+    {% endfor %}
+    </div>
+    <div class="actions"><button class="primary"{% if busy or not comp.can_toggle %} disabled{% endif %}>{{ _("Проверить план применения") if comp.state == "enabled" else _("Проверить план включения") }}</button></div>
+  </form>
+</div>
+{% endif %}
+
+<div class="card" id="checks">
+  <h2>{{ _("Проверки") }}</h2>
+  <p class="small muted">{% if run %}{{ _("Последний запуск: {ts} — пройдено {passed}, не пройдено {failed}", ts=run.ts|ts, passed=run.passed, failed=run.failed) }}{% if run.skipped %}{{ _(", не применимо {skipped}", skipped=run.skipped) }}{% endif %}.{% else %}{{ _("Проверки ещё не выполнялись (монитор запускает их по расписанию, можно запустить вручную выше).") }}{% endif %} {{ _('Методика — <a href="/help#checks">справка</a> и ПМИ.') }}</p>
+  {% if checks %}
+  <div class="tablewrap"><table><tr><th>ID</th><th>{{ _("Проверка") }}</th><th>{{ _("Ожидаемый результат") }}</th><th>{{ _("Результат") }}</th><th>{{ _("Подтверждение", _ctx="evidence") }}</th></tr>
+  {% for c in checks %}<tr><td class="mono nowrap">{{ c.id }}</td><td>{{ c.title }}{% if c.manual %} {{ _('<span class="pill">ручная</span>') }}{% endif %}</td><td class="small">{{ c.expected }}</td>
+    <td>{% if c.status %}{{ m.badge(c.status) }}{% else %}<span class="muted">—</span>{% endif %}</td>
+    <td class="ev">{% for h in c.hosts %}<div>{% if h.host != "—" %}{{ h.host }}: {% endif %}{{ h.evidence }}</div>{% endfor %}</td></tr>{% endfor %}
+  </table></div>
+  {% else %}{{ m.empty(_("Для компонента нет автоматических проверок.")) }}{% endif %}
+</div>
+
+{% if guests %}
+<div class="card" id="guests">
+  <h2>{{ _("Виртуальные машины") }}</h2>
+  <table><tr><th>{{ _("Имя") }}</th><th>{{ _("Адрес") }}</th><th>{{ _("Узел") }}</th><th>{{ _("Состояние") }}</th><th>CPU</th><th>{{ _("Память") }}</th></tr>
+  {% for g in guests %}<tr><td>{{ g.name }}</td><td class="mono">{{ g.ip }}</td><td>{{ g.node or "—" }}</td><td>{{ m.vmstate(g.status) }}</td><td>{{ g.cpu_pct|pct }}</td><td>{{ g.mem_pct|pct }}</td></tr>{% endfor %}
+  </table>
+</div>
+{% endif %}
+
+<div class="card" id="history">
+  <h2>{{ _("История") }}</h2>
+  {% if audit %}
+  <table><tr><th>{{ _("Время") }}</th><th>{{ _("Пользователь") }}</th><th>{{ _("Действие") }}</th><th>{{ _("Результат") }}</th><th>{{ _("Задание") }}</th></tr>
+  {% for a in audit %}<tr><td class="nowrap">{{ a.time|ts }}</td><td>{{ a.user }}</td><td>{{ a.action }}{% if a.mode %} ({{ a.mode }}){% endif %}</td>
+    <td>{% if a.result %}{{ m.badge("succeeded" if a.result == "ok" else "failed") }}{% if a.error %} <span class="small">{{ a.error }}</span>{% endif %}{% else %}—{% endif %}</td>
+    <td>{% if a.job %}<a class="mono" href="/jobs/{{ a.job|data }}">{{ a.job }}</a>{% else %}—{% endif %}</td></tr>{% endfor %}
+  </table>
+  {% else %}{{ m.empty(_("Действий с компонентом ещё не было.")) }}{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: BUSL-1.1
+[Unit]
+Description=Ozek — сервисная консоль Tulpar (https://<узел>:5480)
+Documentation=file:///usr/share/doc/tulpar/ru/ADMIN.md
+After=network-online.target pve-cluster.service tulpar-firstboot-post.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/ozek service --listen 0.0.0.0:5480
+Restart=always
+RestartSec=5
+UMask=0077
+# reads /etc/pve and the nodes by SSH, restarts the console's services, restores /etc/tulpar: as root
+PrivateTmp=yes
+# The audit of 1.18.0 (SUP-11, DAST-03): no privileges gained through setuid/setgid files (root needs none; a
+# binary a job finds cannot grant more). Nothing more on purpose: the console's jobs deploy this node itself
+# (ansible-playbook, local connection) — packages with setuid files, disks, kernel modules, devices — and what
+# the console starts locally (qm of the migrator) inherits its filters (docs/SECURITY.md, «Консоль Ozek и API»).
+NoNewPrivileges=yes
+Environment=PYTHONUNBUFFERED=1
+LimitNOFILE=16384
+
+[Install]
+WantedBy=multi-user.target

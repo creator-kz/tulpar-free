@@ -1,0 +1,37 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Площадка"), _("Описание площадки (seed): узлы, сети, компоненты, закреплённые адреса служебных ВМ. Seed меняется мастером развёртывания и действиями с компонентами; перед каждым изменением сохраняется копия.")) }}
+{% if not exists %}<div class="msg info">{{ _('Seed ещё не создан. Откройте <a href="/wizard">мастер развёртывания</a>.') }}</div>{% else %}
+{% for e in errors %}<div class="msg err">{{ _("Ошибка: {e}", e=e) }}</div>{% endfor %}
+{% for w in warnings %}<div class="msg warn">{{ _("Предупреждение: {w}", w=w) }}</div>{% endfor %}
+{% if cfg %}
+<div class="cols">
+<div class="card"><h2>{{ _("Площадка") }}</h2><table class="kv">
+<tr><th>{{ _("Имя / домен") }}</th><td>{{ cfg.site.name }} / {{ cfg.site.domain }}</td></tr>
+<tr><th>{{ _("Сеть управления") }}</th><td class="mono">{{ _("{cidr} (шлюз {gateway})", cidr=cfg.network.management.cidr, gateway=cfg.network.management.gateway) }}</td></tr>
+<tr><th>{{ _("Служебный блок") }}</th><td class="mono">{{ _("с {services_start}", services_start=cfg.network.management.services_start) }}</td></tr>
+<tr><th>{{ _("Сети Ceph") }}</th><td class="mono">public {{ cfg.network.ceph_public.cidr }}{% if cfg.network.ceph_public.vlan %} (VLAN {{ cfg.network.ceph_public.vlan }}){% endif %}, cluster {{ cfg.network.ceph_cluster.cidr }}</td></tr>
+<tr><th>{{ _("Контроллер") }}</th><td>{{ cfg.controller }}</td></tr>
+<tr><th>{{ _("Управление сетью узлов") }}</th><td>{{ "Tulpar" if cfg.network.manage else _("заказчик (Tulpar не меняет)") }}</td></tr>
+</table></div>
+<div class="card"><h2>{{ _("Узлы") }}</h2><table><tr><th>{{ _("Узел") }}</th><th>{{ _("Адрес") }}</th><th>{{ _("Определение при установке") }}</th></tr>
+{% for n in cfg.nodes %}<tr><td>{{ n.name }}{% if n.controller %} {{ _('<span class="pill">контроллер</span>') }}{% endif %}</td><td class="mono">{{ n.ip }}</td><td class="small mono">{% for k, v in n.match.items() %}{{ k }}: {{ v|join(", ") }} {% endfor %}</td></tr>{% endfor %}
+</table></div>
+</div>
+<div class="card"><h2>{{ _("Служебные ВМ (план)") }}</h2>
+{% if guests %}<table><tr><th>{{ _("Компонент") }}</th><th>{{ _("Имя") }}</th><th>{{ _("Адрес") }}</th><th>{{ _("Тип") }}</th><th>{{ _("Узел") }}</th></tr>
+{% for g in guests %}<tr><td><a href="/components/{{ g.component|data }}">{{ g.component }}</a></td><td>{{ g.name }}</td><td class="mono">{{ g.ip }}</td><td>{{ _("ВМ") if g.kind == "vm" else _("контейнер") }}</td><td>{{ g.node or _("авто") }}</td></tr>{% endfor %}
+</table>{% else %}{{ m.empty(_("Включённые компоненты не создают ВМ.")) }}{% endif %}
+</div>
+{% endif %}
+<div class="card"><h2>Seed (site.yaml)</h2>
+<div class="actions"><a class="button" href="/site/site.yaml">{{ _("Скачать") }}</a></div>
+<pre class="log">{{ text }}</pre></div>
+<div class="card" id="versions"><h2>{{ _("Версии") }}</h2>
+{% if baks %}<table><tr><th>{{ _("Сохранено") }}</th><th>{{ _("Файл") }}</th><th></th></tr>
+{% for b in baks %}<tr><td>{{ b.ts|ts("%d.%m.%Y %H:%M:%S") }}</td><td class="mono small">{{ b.name }}</td><td><a href="/site/diff?bak={{ b.name|data }}">{{ _("Сравнить с текущим") }}</a></td></tr>{% endfor %}</table>
+{% else %}{{ m.empty(_("Предыдущих версий нет.")) }}{% endif %}</div>
+{% endif %}
+{% endblock %}

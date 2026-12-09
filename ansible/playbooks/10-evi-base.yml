@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+- name: Base | EVI nodes
+  hosts: evi_nodes
+  gather_facts: true
+  tags: [base]
+  roles:
+    - evi_base
+
+# A site without a PVE cluster (single node) never runs 20-cluster.yml: the Ozek console still needs
+# its service token and the CA of the node (docs/STAGE1.md §4). Clustered sites get them in 20-cluster.yml.
+- name: Base | Ozek service account and API token (node without an EVI cluster)
+  hosts: "{{ 'evi_controller' if not tulpar.components.cluster.enabled else 'none' }}"
+  gather_facts: false
+  tags: [base]
+  tasks:
+    - name: Base | the controller in the model
+      ansible.builtin.include_role:
+        name: evi_cluster
+        tasks_from: facts
+
+    - name: Base | user, role, token, CA copy and secret on the controller
+      ansible.builtin.include_role:
+        name: evi_cluster
+        tasks_from: token
+      when: not ansible_check_mode

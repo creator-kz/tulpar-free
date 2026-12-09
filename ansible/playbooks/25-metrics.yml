@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Metrics platform (docs/STAGE6.md §1, docs/ru/METRICS.md): the TSDB and vmauth on the replicas, the cluster document
+# and the PVE metric server of every cluster, the agent of every node. A node that joins a cluster later needs no
+# run of this playbook: its agent configures itself from the document in pmxcfs.
+- name: Metrics | platform
+  hosts: evi_nodes
+  gather_facts: false
+  tags: [metrics]
+  roles:
+    - metrics

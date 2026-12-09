@@ -1,0 +1,99 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+- name: Preflight | EVI nodes
+  hosts: evi_nodes
+  gather_facts: true
+  gather_subset: [network]  # + min: architecture, hostname, all_ipv4_addresses (no hardware scan on 120 nodes)
+  tags: [always]
+  tasks:
+    - name: Preflight | single architecture across the cluster
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.architecture == ('x86_64' if tulpar.site.arch == 'amd64' else 'aarch64')
+        fail_msg: "Узел {{ inventory_hostname }}: архитектура {{ ansible_facts.architecture }} не совпадает с {{ tulpar.site.arch }}"
+        quiet: true
+
+    - name: Preflight | IP matches the seed
+      ansible.builtin.assert:
+        that: [node.ip in ansible_facts.all_ipv4_addresses]
+        fail_msg: "Узел {{ inventory_hostname }}: адрес {{ node.ip }} не найден на интерфейсах ({{ ansible_facts.all_ipv4_addresses }})"
+        quiet: true
+
+    - name: Preflight | hostname matches the seed
+      ansible.builtin.assert:
+        that: [ansible_facts.hostname == inventory_hostname]
+        fail_msg: "Узел с IP {{ node.ip }} называется '{{ ansible_facts.hostname }}', ожидалось '{{ inventory_hostname }}'"
+        quiet: true
+
+    - name: Preflight | free space on /
+      ansible.builtin.command: df -B1 --output=avail /
+      register: preflight_df
+      changed_when: false
+      check_mode: false
+
+    - name: Preflight | enough free space on /
+      ansible.builtin.assert:
+        that:
+          - preflight_df.stdout_lines[-1] | trim | int > 8 * 1024 ** 3
+        fail_msg: "На {{ inventory_hostname }} меньше 8 ГБ свободно в /"
+        quiet: true
+
+    - name: Preflight | clock offset
+      ansible.builtin.command: chronyc -c tracking
+      register: preflight_chrony
+      changed_when: false
+      failed_when: false
+
+    - name: Preflight | warn about clock skew
+      ansible.builtin.debug:
+        msg: "Внимание: chrony не синхронизирован на {{ inventory_hostname }} — Ceph и corosync чувствительны ко времени"
+      when: preflight_chrony.rc != 0 or (preflight_chrony.stdout.split(',')[4] | default('1') | float | abs) > 0.5
+
+# corosync needs a low RTT between all nodes of a cluster (docs/STAGE1.md §4): every node pings the other
+# nodes of its own cluster on link0 (ping -c 5 -i 0.2, all peers in parallel; nodes in parallel), the
+# median RTT per peer is compared with topology.latency_max_ms (fail) and half of it (warning).
+- name: Preflight | corosync latency inside every cluster
+  hosts: "{{ 'evi_nodes' if tulpar.components.cluster.enabled else 'none' }}"
+  gather_facts: false
+  tags: [always]
+  vars:
+    preflight_rtt_limit: "{{ tulpar.topology.latency_max_ms | default(5) | float }}"
+  tasks:
+    # before evi_base the VLAN interface of a dedicated link0 may not exist yet: such pairs are measured
+    # on the management network (marked "m" in the table)
+    - name: Preflight | link0 configured on this node
+      ansible.builtin.set_fact:
+        preflight_link0_ready: "{{ (node.links | default([node.ip], true) | first) in (ansible_facts.all_ipv4_addresses | default([])) }}"
+
+    - name: Preflight | RTT to the other nodes of the cluster (link0)
+      ansible.builtin.include_role:
+        name: evi_cluster
+        tasks_from: rtt
+      vars:
+        evi_cluster_rtt_ready: "{{ dict(ansible_play_hosts | zip(ansible_play_hosts | map('extract', hostvars, 'preflight_link0_ready'))) }}"
+
+    - name: Preflight | RTT table
+      ansible.builtin.debug:
+        msg: >-
+          {{ tulpar | tulpar_rtt_report(dict(ansible_play_hosts | zip(ansible_play_hosts | map('extract', hostvars, 'evi_cluster_rtt'))),
+             preflight_rtt_limit) }}
+      when: inventory_hostname == ansible_play_hosts | first
+
+    - name: Preflight | verdict of this node
+      ansible.builtin.set_fact:
+        preflight_rtt: "{{ evi_cluster_rtt | tulpar_rtt_verdict(preflight_rtt_limit) }}"
+
+    - name: Preflight | RTT above half of the limit
+      ansible.builtin.debug:
+        msg: "Внимание: узел {{ inventory_hostname }}: задержка corosync близка к пределу — {{ preflight_rtt.warn | join('; ') }}"
+      when: preflight_rtt.warn | length > 0
+
+    - name: Preflight | corosync RTT within the limit
+      ansible.builtin.assert:
+        that:
+          - preflight_rtt.fail | length == 0
+        fail_msg: >-
+          Узел {{ inventory_hostname }}: задержка corosync выше {{ preflight_rtt_limit }} мс (topology.latency_max_ms) —
+          {{ preflight_rtt.fail | join('; ') }}. Узлы с такой задержкой нельзя объединять в один кластер: исправьте сеть
+          или распределите узлы по кластерам (topology.clusters).
+        quiet: true

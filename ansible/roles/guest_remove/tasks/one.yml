@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+- name: "Guest remove | facts [{{ guest_spec.name }}]"
+  ansible.builtin.set_fact:
+    guest_remove_cur: "{{ guest_remove_existing[guest_spec.vmid | string] | default({}) }}"
+    guest_remove_tool: "{{ 'pct' if guest_spec.kind == 'lxc' else 'qm' }}"
+    guest_remove_sid: "{{ ('ct:' if guest_spec.kind == 'lxc' else 'vm:') ~ guest_spec.vmid }}"
+
+- name: "Guest remove | act on an existing guest [{{ guest_spec.name }}]"
+  when: guest_remove_cur != {}
+  delegate_to: "{{ guest_remove_cur.node | default(inventory_hostname) }}"
+  block:
+    - name: "Guest remove | refuse to touch a foreign VMID [{{ guest_spec.name }}]"
+      ansible.builtin.assert:
+        that:
+          - guest_remove_cur.name == guest_spec.name
+        fail_msg: "VMID {{ guest_spec.vmid }} принадлежит '{{ guest_remove_cur.name }}', а не {{ guest_spec.name }} — пропуск запрещён"
+        quiet: true
+
+    - name: "Guest remove | leave HA [{{ guest_spec.name }}]"
+      ansible.builtin.command: "ha-manager remove {{ guest_remove_sid }}"
+      when: guest_remove_sid in guest_remove_ha
+      changed_when: true
+
+    - name: "Guest remove | no autostart, mark disabled [{{ guest_spec.name }}]"
+      ansible.builtin.command:
+        argv: ["{{ guest_remove_tool }}", set, "{{ guest_spec.vmid | string }}", --onboot, "0",
+               --tags, "{{ (guest_spec.tags + ['tulpar-disabled']) | join(';') }}"]
+      when: guest_remove_mode == 'disable' and 'tulpar-disabled' not in (guest_remove_cur.tags | default('')).split(';')
+      changed_when: true
+
+    - name: "Guest remove | graceful shutdown [{{ guest_spec.name }}]"
+      ansible.builtin.command: "{{ guest_remove_tool }} shutdown {{ guest_spec.vmid }} --timeout 120"
+      when: guest_remove_cur.status | default('') == 'running'
+      register: guest_remove_shut
+      failed_when: false
+      changed_when: true
+
+    - name: "Guest remove | hard stop if still running [{{ guest_spec.name }}]"
+      ansible.builtin.command: "{{ guest_remove_tool }} stop {{ guest_spec.vmid }}"
+      when: guest_remove_cur.status | default('') == 'running' and (guest_remove_shut.rc | default(0)) != 0
+      changed_when: true
+
+    - name: "Guest remove | destroy with all volumes (purge) [{{ guest_spec.name }}]"
+      ansible.builtin.command:
+        argv: ["{{ guest_remove_tool }}", destroy, "{{ guest_spec.vmid | string }}", --purge, "1",
+               --destroy-unreferenced-disks, "1"]
+      when: guest_remove_mode == 'purge'
+      changed_when: true
+
+    - name: "Guest remove | drop cloud-init snippet (purge) [{{ guest_spec.name }}]"
+      ansible.builtin.file:
+        path: "/var/lib/vz/snippets/tulpar-{{ guest_spec.vmid }}-user.yaml"
+        state: absent
+      when: guest_remove_mode == 'purge' and guest_spec.kind == 'vm'
+
+- name: "Guest remove | forget the SSH host key (purge) [{{ guest_spec.name }}]"
+  ansible.builtin.command: "ssh-keygen -R {{ guest_spec.ip }} -f /var/lib/tulpar/known_hosts"
+  when: guest_remove_mode == 'purge'
+  changed_when: false
+  failed_when: false

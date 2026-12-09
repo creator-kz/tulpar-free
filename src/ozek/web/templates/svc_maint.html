@@ -1,0 +1,23 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Обслуживание"), _("Службы контроллера и его обслуживание. Каждое действие — задание с журналом и запись в журнале безопасности.")) }}
+<div class="card">
+  <h2>{{ _("Службы") }}</h2>
+  <div class="tablewrap"><table>
+    <tr><th>{{ _("Служба") }}</th><th>{{ _("Состояние") }}</th><th></th></tr>
+    {% for u in units %}<tr><td>{{ u.title }} <span class="small muted mono">{{ (u.shown or u.unit)|data }}</span></td>
+      <td><span class="badge {{ ({'active': 'ok', 'failed': 'crit'}.get(u.state, 'muted'))|data }}">{{ {"active": _("работает"), "inactive": _("остановлена"), "failed": _("сбой"), "absent": _("не установлена"), "unknown": _("не прочитано")}.get(u.state, u.state) }}</span></td>
+      <td>{% if u.restart %}<form method="post" action="/maintenance/restart" class="inline-form" data-confirm="{{ _('Перезапустить службу {unit}?', unit=(u.shown or u.unit)) }}">{{ m.csrf_field(csrf) }}<input type="hidden" name="unit" value="{{ u.unit|data }}"><button class="link">{{ _("Перезапустить") }}</button></form>{% endif %}</td></tr>{% endfor %}
+  </table></div>
+  <p class="small muted">{{ _("Сервисная консоль и службы кластера (его файловая система, corosync) со страницы не перезапускаются.") }}</p>
+</div>
+<div class="card">
+  <h2>{{ _("Действия") }}</h2>
+  <div class="tablewrap"><table>
+    {% for key, title in actions %}<tr><td>{{ title }}</td><td><form method="post" action="/maintenance/action" class="inline-form" data-confirm="{{ _('Выполнить: {title}?', title=title) }}">{{ m.csrf_field(csrf) }}<input type="hidden" name="action" value="{{ key|data }}"><button>{{ _("Выполнить") }}</button></form></td></tr>{% endfor %}
+  </table></div>
+  {% if cert %}<p class="small muted">{{ _("Сертификат консолей действует до {date} ({path}).", date=cert.until, path=cert.path) }}</p>{% endif %}
+</div>
+{% endblock %}

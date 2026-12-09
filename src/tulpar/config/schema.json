@@ -1,0 +1,4275 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://tulpar.local/schema/site-v1.json",
+ "title": "Tulpar site seed (site.yaml)",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "apiVersion",
+  "site",
+  "network",
+  "nodes"
+ ],
+ "$defs": {
+  "hostname": {
+   "type": "string",
+   "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+  },
+  "sdnid": {
+   "type": "string",
+   "pattern": "^[a-z][a-z0-9]{0,7}$",
+   "description": "EVI SDN identifier: lower-case, starts with a letter, max 8 chars"
+  },
+  "ipv4": {
+   "type": "string",
+   "format": "ipv4"
+  },
+  "cidr": {
+   "type": "string",
+   "pattern": "^[0-9a-fA-F:.]+/[0-9]{1,3}$"
+  },
+  "vlan": {
+   "type": "integer",
+   "minimum": 1,
+   "maximum": 4094
+  },
+  "guestSize": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "cores": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 512
+    },
+    "memory_mb": {
+     "type": "integer",
+     "minimum": 128
+    },
+    "disk_gb": {
+     "type": "integer",
+     "minimum": 2
+    }
+   }
+  },
+  "instance": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "name": {
+     "$ref": "#/$defs/hostname"
+    },
+    "ip": {
+     "$ref": "#/$defs/ipv4"
+    },
+    "node": {
+     "$ref": "#/$defs/hostname"
+    },
+    "vmid": {
+     "type": "integer",
+     "minimum": 100,
+     "maximum": 999999999
+    }
+   }
+  },
+  "componentBase": {
+   "type": "object",
+   "properties": {
+    "enabled": {
+     "type": "boolean"
+    }
+   }
+  },
+  "siteName": {
+   "type": "string",
+   "pattern": "^[a-z][a-z0-9-]{0,14}$",
+   "description": "Physical site (data center) name: lower-case, starts with a letter, max 15 chars"
+  },
+  "zoneName": {
+   "type": "string",
+   "pattern": "^[a-z][a-z0-9-]{0,14}$",
+   "description": "Room/rack inside a site, unique within the site (a zone is site + zone)"
+  },
+  "clusterName": {
+   "type": "string",
+   "pattern": "^[a-z][a-z0-9-]{0,14}$",
+   "description": "EVI cluster name (corosync cluster_name, max 15 chars)"
+  },
+  "sanLun": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "wwid",
+    "storage_id"
+   ],
+   "description": "Data LUN for shared LVM: multipath alias, VG, EVI storage (type lvm, shared 1)",
+   "properties": {
+    "wwid": {
+     "type": "string",
+     "minLength": 2,
+     "maxLength": 160,
+     "description": "WWID as shown by `multipath -ll` (3600a0980...) or /dev/disk/by-id/wwn-0x..., naa./eui. forms"
+    },
+    "alias": {
+     "type": "string",
+     "maxLength": 31,
+     "description": "multipath alias ^[a-z][a-z0-9-]{0,30}$ (default: storage_id)"
+    },
+    "vg": {
+     "type": "string",
+     "maxLength": 127,
+     "description": "LVM volume group on the LUN (default: vg_<storage_id>)"
+    },
+    "storage_id": {
+     "type": "string",
+     "maxLength": 64,
+     "description": "EVI storage id (type lvm, shared 1)"
+    },
+    "create": {
+     "type": "boolean",
+     "description": "create PV+VG only when the device is completely empty"
+    },
+    "cluster": {
+     "$ref": "#/$defs/clusterName"
+    },
+    "nodes": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "$ref": "#/$defs/hostname"
+     }
+    },
+    "content": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "enum": [
+       "images",
+       "rootdir"
+      ]
+     }
+    },
+    "snapshot_as_volume_chain": {
+     "type": "boolean",
+     "description": "EVI 9 technology preview: snapshots as qcow2 volume chains"
+    }
+   }
+  },
+  "iscsiTarget": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "portals"
+   ],
+   "properties": {
+    "portals": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 16,
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+     },
+     "description": "portal addresses; port 3260 unless \"ip:port\" ([v6]:port for IPv6)"
+    },
+    "target": {
+     "type": "string",
+     "maxLength": 223,
+     "description": "target IQN; default: every target discovered on the portals"
+    },
+    "chap": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "user",
+      "secret"
+     ],
+     "properties": {
+      "user": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 255
+      },
+      "secret": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 64,
+       "description": "name of a Tulpar secret (key in /etc/tulpar/secrets.json)"
+      }
+     }
+    },
+    "nodes": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "$ref": "#/$defs/hostname"
+     }
+    }
+   }
+  },
+  "nvmeofTarget": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "addresses",
+    "subnqn"
+   ],
+   "properties": {
+    "transport": {
+     "enum": [
+      "tcp",
+      "rdma",
+      "fc"
+     ]
+    },
+    "addresses": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 16,
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+     }
+    },
+    "port": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 65535
+    },
+    "subnqn": {
+     "type": "string",
+     "minLength": 5,
+     "maxLength": 223
+    },
+    "nodes": {
+     "type": "array",
+     "minItems": 1,
+     "items": {
+      "$ref": "#/$defs/hostname"
+     }
+    }
+   }
+  },
+  "fabricIface": {
+   "type": "string",
+   "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$",
+   "description": "Linux network interface name (max 15 characters)"
+  },
+  "vni": {
+   "type": "integer",
+   "minimum": 1,
+   "maximum": 16777215
+  },
+  "hoststoreNode": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "HostStore disks of a node: the write log (NVMe with power-loss protection) and the HDDs. The disks must be empty: Tulpar formats them itself and never wipes anything",
+   "properties": {
+    "log": {
+     "type": "string",
+     "pattern": "^/dev/",
+     "description": "write-log disk, preferably /dev/disk/by-id/…"
+    },
+    "hdd": {
+     "type": "array",
+     "uniqueItems": true,
+     "items": {
+      "type": "string",
+      "pattern": "^/dev/"
+     },
+     "description": "HDDs, preferably /dev/disk/by-id/…"
+    },
+    "lab": {
+     "type": "boolean",
+     "description": "lab: directories on the system disk, no separate disks (EC does not protect against a disk failure)"
+    }
+   }
+  }
+ },
+ "properties": {
+  "apiVersion": {
+   "const": "tulpar/v1"
+  },
+  "site": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "name",
+    "domain"
+   ],
+   "properties": {
+    "name": {
+     "$ref": "#/$defs/hostname"
+    },
+    "domain": {
+     "type": "string",
+     "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$"
+    },
+    "timezone": {
+     "type": "string",
+     "pattern": "^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}$",
+     "description": "time zone of the tz database, e.g. Asia/Almaty, UTC"
+    },
+    "country": {
+     "type": "string",
+     "pattern": "^[a-z]{2}$"
+    },
+    "keyboard": {
+     "type": "string",
+     "pattern": "^[a-z]{2}(-[a-z]{2})?$",
+     "description": "keyboard layout of the installer, e.g. en-us, de-ch"
+    },
+    "language": {
+     "enum": [
+      "ru",
+      "kk",
+      "en"
+     ],
+     "description": "the language of the nodes' screens (1.18.0; the console's own language is in its settings)"
+    },
+    "mailto": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9._%+-]+@[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$",
+     "description": "address for the mail of the nodes (root)"
+    },
+    "ntp_servers": {
+     "type": "array",
+     "maxItems": 16,
+     "items": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9:][A-Za-z0-9.:-]{0,252}$",
+      "description": "host name or IP address (written into the chrony configuration)"
+     }
+    },
+    "dns_servers": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/ipv4"
+     },
+     "minItems": 1
+    },
+    "mode": {
+     "enum": [
+      "online",
+      "offline"
+     ]
+    },
+    "repository": {
+     "enum": [
+      "no-subscription",
+      "enterprise",
+      "test"
+     ]
+    },
+    "arch": {
+     "enum": [
+      "auto",
+      "amd64",
+      "arm64"
+     ]
+    }
+   }
+  },
+  "install": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "filesystem": {
+     "enum": [
+      "ext4",
+      "xfs",
+      "zfs",
+      "btrfs"
+     ]
+    },
+    "zfs_raid": {
+     "enum": [
+      "raid0",
+      "raid1",
+      "raid10",
+      "raidz-1",
+      "raidz-2",
+      "raidz-3"
+     ]
+    },
+    "btrfs_raid": {
+     "enum": [
+      "raid0",
+      "raid1",
+      "raid10"
+     ]
+    },
+    "disk_list": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9_./-]+$"
+     }
+    },
+    "disk_filter": {
+     "type": "object",
+     "additionalProperties": {
+      "type": "string"
+     }
+    },
+    "hdsize_gb": {
+     "type": "integer",
+     "minimum": 8
+    },
+    "swap_gb": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "network": {
+     "enum": [
+      "dhcp",
+      "static"
+     ]
+    },
+    "install_ip": {
+     "$ref": "#/$defs/ipv4"
+    },
+    "root_password_hash": {
+     "type": "string",
+     "pattern": "^\\$(6|y|5)\\$"
+    },
+    "ssh_authorized_keys": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "pattern": "^(ssh-(ed25519|rsa)|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh.com) "
+     }
+    },
+    "serial_console": {
+     "type": "boolean"
+    }
+   }
+  },
+  "network": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "management"
+   ],
+   "properties": {
+    "management": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "cidr",
+      "gateway"
+     ],
+     "properties": {
+      "cidr": {
+       "$ref": "#/$defs/cidr"
+      },
+      "gateway": {
+       "$ref": "#/$defs/ipv4"
+      },
+      "vlan": {
+       "$ref": "#/$defs/vlan"
+      },
+      "bridge": {
+       "type": "string",
+       "pattern": "^vmbr[0-9]{1,4}$"
+      },
+      "mtu": {
+       "type": "integer",
+       "minimum": 576,
+       "maximum": 9216
+      },
+      "services_start": {
+       "$ref": "#/$defs/ipv4",
+       "description": "First address of the 40-address block reserved for service guests (default: network + 20)"
+      }
+     }
+    },
+    "corosync": {
+     "type": "array",
+     "maxItems": 7,
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "cidr"
+      ],
+      "properties": {
+       "cidr": {
+        "$ref": "#/$defs/cidr"
+       }
+      }
+     }
+    },
+    "ceph_public": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "cidr"
+     ],
+     "properties": {
+      "cidr": {
+       "$ref": "#/$defs/cidr"
+      },
+      "vlan": {
+       "$ref": "#/$defs/vlan"
+      }
+     }
+    },
+    "ceph_cluster": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "cidr"
+     ],
+     "properties": {
+      "cidr": {
+       "$ref": "#/$defs/cidr"
+      },
+      "vlan": {
+       "$ref": "#/$defs/vlan"
+      }
+     }
+    },
+    "migration": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "cidr"
+     ],
+     "properties": {
+      "cidr": {
+       "$ref": "#/$defs/cidr"
+      },
+      "type": {
+       "enum": [
+        "secure",
+        "insecure"
+       ]
+      }
+     }
+    },
+    "manage": {
+     "type": "boolean",
+     "description": "Tulpar настраивает сеть узлов (VLAN-aware vmbr0, bond, VLAN-интерфейсы Ceph). false — сетью узлов управляет заказчик"
+    }
+   }
+  },
+  "sites": {
+   "type": "array",
+   "minItems": 1,
+   "maxItems": 3,
+   "description": "Physical sites (data centers) of the installation. Default: one site 'main'",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "name"
+    ],
+    "properties": {
+     "name": {
+      "$ref": "#/$defs/siteName"
+     },
+     "title": {
+      "type": "string",
+      "maxLength": 128
+     },
+     "zones": {
+      "type": "array",
+      "maxItems": 32,
+      "items": {
+       "$ref": "#/$defs/zoneName"
+      }
+     }
+    }
+   }
+  },
+  "topology": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "max_cluster_nodes": {
+     "type": "integer",
+     "minimum": 3,
+     "maximum": 32,
+     "description": "Automatic split: nodes per cluster at most (default 24)"
+    },
+    "latency_max_ms": {
+     "type": "number",
+     "exclusiveMinimum": 0,
+     "maximum": 50,
+     "description": "Preflight limit for the corosync RTT inside a cluster, ms (default 5)"
+    },
+    "clusters": {
+     "type": "array",
+     "description": "Explicit clusters; without it (and without nodes[].cluster) nodes are split automatically",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "name"
+      ],
+      "properties": {
+       "name": {
+        "$ref": "#/$defs/clusterName"
+       },
+       "nodes": {
+        "type": "array",
+        "items": {
+         "$ref": "#/$defs/hostname"
+        }
+       }
+      }
+     }
+    },
+    "qdevice": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "host"
+     ],
+     "description": "External corosync-qnetd host (witness outside the sites of the clusters)",
+     "properties": {
+      "host": {
+       "$ref": "#/$defs/ipv4"
+      }
+     }
+    }
+   }
+  },
+  "nodes": {
+   "type": "array",
+   "minItems": 1,
+   "maxItems": 120,
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "name",
+     "ip"
+    ],
+    "properties": {
+     "name": {
+      "$ref": "#/$defs/hostname"
+     },
+     "ip": {
+      "$ref": "#/$defs/ipv4"
+     },
+     "controller": {
+      "type": "boolean"
+     },
+     "site": {
+      "$ref": "#/$defs/siteName"
+     },
+     "zone": {
+      "$ref": "#/$defs/zoneName"
+     },
+     "cluster": {
+      "$ref": "#/$defs/clusterName"
+     },
+     "match": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "mac": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "pattern": "^([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$"
+        }
+       },
+       "serial": {
+        "type": "string",
+        "pattern": "^(?!.*(\\{\\{|\\{%|\\{#)).{0,96}$"
+       },
+       "uuid": {
+        "type": "string",
+        "pattern": "^(?!.*(\\{\\{|\\{%|\\{#)).{0,96}$"
+       }
+      }
+     },
+     "install": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "disks of this server when they differ from the site's install.* (automatic provisioning gives each server its own answer)",
+      "properties": {
+       "filesystem": {
+        "enum": [
+         "ext4",
+         "xfs",
+         "zfs",
+         "btrfs"
+        ]
+       },
+       "zfs_raid": {
+        "enum": [
+         "raid0",
+         "raid1",
+         "raid10",
+         "raidz-1",
+         "raidz-2",
+         "raidz-3"
+        ]
+       },
+       "btrfs_raid": {
+        "enum": [
+         "raid0",
+         "raid1",
+         "raid10"
+        ]
+       },
+       "disk_list": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "pattern": "^[a-zA-Z0-9_./-]+$"
+        }
+       },
+       "disk_filter": {
+        "type": "object",
+        "additionalProperties": {
+         "type": "string"
+        }
+       },
+       "hdsize_gb": {
+        "type": "integer",
+        "minimum": 8
+       },
+       "swap_gb": {
+        "type": "integer",
+        "minimum": 0
+       }
+      }
+     },
+     "links": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/ipv4"
+      },
+      "maxItems": 7,
+      "description": "Corosync link addresses (link0..). Default: derived from network.corosync by host offset"
+     },
+     "ceph_public_ip": {
+      "$ref": "#/$defs/ipv4"
+     },
+     "ceph_cluster_ip": {
+      "$ref": "#/$defs/ipv4"
+     },
+     "ceph_osd_devices": {
+      "oneOf": [
+       {
+        "const": "auto"
+       },
+       {
+        "const": "none"
+       },
+       {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "pattern": "^/dev/[a-zA-Z0-9/_.-]+$"
+        }
+       }
+      ]
+     },
+     "interfaces": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional explicit uplink layout. Omit to keep the installer's single-NIC vmbr0.",
+      "properties": {
+       "bond": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "slaves"
+        ],
+        "properties": {
+         "slaves": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "minItems": 1
+         },
+         "mode": {
+          "enum": [
+           "802.3ad",
+           "active-backup",
+           "balance-alb",
+           "balance-xor"
+          ]
+         },
+         "hash_policy": {
+          "enum": [
+           "layer2",
+           "layer2+3",
+           "layer3+4"
+          ]
+         },
+         "mtu": {
+          "type": "integer"
+         }
+        }
+       },
+       "uplink": {
+        "type": "string",
+        "description": "NIC used by vmbr0 when no bond is defined"
+       }
+      }
+     },
+     "fabric": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Per-node settings of the SDN fabric (components.sdn.fabric)",
+      "properties": {
+       "endpoint": {
+        "$ref": "#/$defs/ipv4",
+        "description": "WireGuard endpoint of the node (default: nodes[].ip)"
+       },
+       "interfaces": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 16,
+        "uniqueItems": true,
+        "items": {
+         "$ref": "#/$defs/fabricIface"
+        },
+        "description": "routed fabric interfaces (openfabric/ospf: required; unnumbered)"
+       },
+       "loopback": {
+        "$ref": "#/$defs/ipv4",
+        "description": "explicit loopback (default: the node's seed slot in the loopback range)"
+       }
+      }
+     }
+    }
+   }
+  },
+  "controller_ha": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "the multi-controller (docs/STAGE20.md): standbys of the controller on the nodes of its cluster; the active is elected by the cluster's lock and carries the console's address",
+   "properties": {
+    "enabled": {
+     "type": "boolean"
+    },
+    "address": {
+     "$ref": "#/$defs/ipv4",
+     "description": "the console's floating address in the management network (default: services_start + 8)"
+    },
+    "nodes": {
+     "type": "array",
+     "items": {
+      "$ref": "#/$defs/hostname"
+     },
+     "minItems": 2,
+     "uniqueItems": true,
+     "description": "the candidates (default: every node of the controller's cluster)"
+    }
+   }
+  },
+  "guests": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "storage": {
+     "type": "string"
+    },
+    "bridge": {
+     "type": "string"
+    },
+    "vlan": {
+     "$ref": "#/$defs/vlan"
+    },
+    "vmid_base": {
+     "type": "integer",
+     "minimum": 100,
+     "maximum": 999990000
+    },
+    "lxc_template": {
+     "type": "string"
+    },
+    "cloud_image": {
+     "type": "string"
+    },
+    "ha": {
+     "type": "boolean"
+    }
+   }
+  },
+  "storage": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "SAN: data LUNs for shared LVM (FC/iSCSI/SAS/NVMe-oF), iSCSI and NVMe-oF sessions, boot from SAN",
+   "properties": {
+    "san": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "boot_multipath": {
+       "enum": [
+        "auto",
+        "off"
+       ],
+       "description": "auto: convert root on a multi-path LUN to multipath at first boot"
+      },
+      "min_paths": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 16,
+       "description": "SAN-02: active paths every map must have (default 2)"
+      },
+      "luns": {
+       "type": "array",
+       "maxItems": 256,
+       "items": {
+        "$ref": "#/$defs/sanLun"
+       }
+      }
+     }
+    },
+    "iscsi": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "initiator_prefix": {
+       "type": "string",
+       "maxLength": 200,
+       "description": "node IQN = <prefix>:<node>"
+      },
+      "targets": {
+       "type": "array",
+       "maxItems": 64,
+       "items": {
+        "$ref": "#/$defs/iscsiTarget"
+       }
+      }
+     }
+    },
+    "nvmeof": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "targets": {
+       "type": "array",
+       "maxItems": 64,
+       "items": {
+        "$ref": "#/$defs/nvmeofTarget"
+       }
+      }
+     }
+    }
+   }
+  },
+  "tuning": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "Node tuning: profile and extra / excluded rule ids (src/tulpar/data/tuning_rules.yaml)",
+   "properties": {
+    "profile": {
+     "enum": [
+      "keep",
+      "balanced",
+      "performance"
+     ]
+    },
+    "enable": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+     }
+    },
+    "disable": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+     }
+    }
+   }
+  },
+  "metrics": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "Metrics platform (docs/STAGE6.md §1): TSDB replicas, retention, scrape interval, agent queue",
+   "properties": {
+    "retention_days": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 3650
+    },
+    "interval_s": {
+     "type": "integer",
+     "minimum": 10,
+     "maximum": 300
+    },
+    "replicas": {
+     "enum": [
+      1,
+      2
+     ]
+    },
+    "tsdb_nodes": {
+     "type": "array",
+     "minItems": 1,
+     "maxItems": 2,
+     "uniqueItems": true,
+     "items": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$"
+     }
+    },
+    "queue_max_mb": {
+     "type": "integer",
+     "minimum": 64,
+     "maximum": 65536
+    },
+    "data_dir": {
+     "type": "string",
+     "pattern": "^/[A-Za-z0-9._/-]{1,200}$"
+    },
+    "max_disk_pct": {
+     "type": "integer",
+     "minimum": 10,
+     "maximum": 90
+    }
+   }
+  },
+  "drs": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "DRS (docs/STAGE6.md §7): balancing of VMs over the hosts of every cluster, rules, maintenance",
+   "properties": {
+    "enabled": {
+     "type": "boolean"
+    },
+    "automation": {
+     "enum": [
+      "manual",
+      "partial",
+      "full"
+     ],
+     "description": "manual: recommendations; partial: automatic initial placement, recommended migrations; full: automatic migrations"
+    },
+    "threshold": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 5,
+     "description": "migration threshold: 1 — mandatory moves only … 5 — aggressive"
+    },
+    "interval_min": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 60
+    },
+    "predictive": {
+     "type": "boolean"
+    },
+    "allow_local_disks": {
+     "type": "boolean"
+    },
+    "cpu_target_pct": {
+     "type": "integer",
+     "minimum": 50,
+     "maximum": 95
+    },
+    "mem_target_pct": {
+     "type": "integer",
+     "minimum": 50,
+     "maximum": 98
+    },
+    "concurrency": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "cluster": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 10
+      },
+      "node": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 4
+      }
+     }
+    },
+    "exclude_tag": {
+     "type": "string",
+     "pattern": "^[a-z0-9][a-z0-9_.-]{0,62}$"
+    },
+    "clusters": {
+     "type": "object",
+     "propertyNames": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$"
+     },
+     "additionalProperties": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "automation": {
+        "enum": [
+         "manual",
+         "partial",
+         "full"
+        ],
+        "description": "manual: recommendations; partial: automatic initial placement, recommended migrations; full: automatic migrations"
+       },
+       "threshold": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 5,
+        "description": "migration threshold: 1 — mandatory moves only … 5 — aggressive"
+       },
+       "interval_min": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 60
+       },
+       "predictive": {
+        "type": "boolean"
+       },
+       "allow_local_disks": {
+        "type": "boolean"
+       },
+       "cpu_target_pct": {
+        "type": "integer",
+        "minimum": 50,
+        "maximum": 95
+       },
+       "mem_target_pct": {
+        "type": "integer",
+        "minimum": 50,
+        "maximum": 98
+       },
+       "concurrency": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "cluster": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+         },
+         "node": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+         }
+        }
+       },
+       "mode": {
+        "enum": [
+         "assigned",
+         "used"
+        ],
+        "description": "host load: assigned — CPU demand of the guests (p80) and the configured memory of the running guests; used — the hosts' measured CPU and memory"
+       }
+      }
+     }
+    },
+    "rules": {
+     "type": "array",
+     "maxItems": 500,
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "name",
+       "cluster",
+       "type",
+       "guests"
+      ],
+      "properties": {
+       "name": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,40}$"
+       },
+       "cluster": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$"
+       },
+       "type": {
+        "enum": [
+         "together",
+         "apart",
+         "node"
+        ]
+       },
+       "guests": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 200,
+        "uniqueItems": true,
+        "items": {
+         "type": "integer",
+         "minimum": 100,
+         "maximum": 999999999
+        }
+       },
+       "nodes": {
+        "type": "array",
+        "maxItems": 64,
+        "uniqueItems": true,
+        "items": {
+         "type": "string",
+         "pattern": "^[a-z][a-z0-9-]{0,62}$"
+        }
+       },
+       "policy": {
+        "enum": [
+         "must",
+         "should"
+        ]
+       },
+       "negative": {
+        "type": "boolean"
+       },
+       "enabled": {
+        "type": "boolean"
+       },
+       "comment": {
+        "type": "string",
+        "maxLength": 200
+       }
+      }
+     }
+    },
+    "overrides": {
+     "type": "array",
+     "maxItems": 2000,
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "cluster",
+       "vmid"
+      ],
+      "properties": {
+       "cluster": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$"
+       },
+       "vmid": {
+        "type": "integer",
+        "minimum": 100,
+        "maximum": 999999999
+       },
+       "enabled": {
+        "type": "boolean"
+       }
+      }
+     }
+    },
+    "mode": {
+     "enum": [
+      "assigned",
+      "used"
+     ],
+     "description": "host load: assigned — CPU demand of the guests (p80) and the configured memory of the running guests; used — the hosts' measured CPU and memory"
+    }
+   }
+  },
+  "vdi": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "VDI (docs/STAGE8.md): пулы рабочих мест (автоматические и ручные, постоянные и плавающие), RDS-фермы и опубликованные приложения, назначения пользователям и группам, портал пользователей, шлюзы SPICE и RDP, физические станции",
+   "properties": {
+    "enabled": {
+     "type": "boolean"
+    },
+    "portal": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "title": {
+       "type": "string",
+       "maxLength": 80,
+       "pattern": "^[^\\u0000-\\u001f\\u007f<>]*$"
+      },
+      "providers": {
+       "type": "array",
+       "uniqueItems": true,
+       "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+       },
+       "description": "откуда входят пользователи портала: каталоги LDAP/AD консоли (id) и local — локальные учётные записи EVI (evi; root — pam)",
+       "maxItems": 32
+      },
+      "session_hours": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 24
+      },
+      "html5": {
+       "type": "boolean",
+       "description": "рабочий стол в браузере (noVNC через консоль)"
+      },
+      "lockout_fails": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 100,
+       "description": "столько неудачных входов одной учётной записи за lockout_min минут блокируют её на lockout_min минут (портал и клиенты); 0 — не блокировать"
+      },
+      "lockout_min": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 1440
+      }
+     }
+    },
+    "gateway": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "address": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$",
+       "description": "имя или адрес шлюза снаружи: его получают клиенты SPICE как прокси"
+      },
+      "port": {
+       "type": "integer",
+       "minimum": 1024,
+       "maximum": 65535
+      }
+     }
+    },
+    "rdp_gateway": {
+     "type": "object",
+     "additionalProperties": false,
+     "description": "RDP-шлюз консоли (docs/STAGE10.md): подключения к физическим станциям идут через него",
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "address": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$",
+       "description": "имя или адрес шлюза, по которому клиенты RDP достают до консоли (full address в .rdp)"
+      },
+      "port": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 65535
+      },
+      "probe_min": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 1440,
+       "description": "как часто проверять, отвечают ли станции по RDP (минуты); 0 — только при выдаче"
+      }
+     }
+    },
+    "policies": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "reserve_min": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 120,
+       "description": "сколько выданное рабочее место ждёт подключения пользователя"
+      },
+      "logoff_grace_s": {
+       "type": "integer",
+       "minimum": 10,
+       "maximum": 3600,
+       "description": "сколько после выхода пользователя (по гостевому агенту) место считается занятым"
+      },
+      "logoff_after_disconnect_min": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 10080,
+       "description": "без гостевого агента: отключённый сеанс считается завершённым через это время"
+      },
+      "interval_s": {
+       "type": "integer",
+       "minimum": 5,
+       "maximum": 600
+      },
+      "concurrency": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 32,
+       "description": "одновременных операций клонирования и обновления на кластер"
+      }
+     }
+    },
+    "pools": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "name",
+       "cluster",
+       "type"
+      ],
+      "properties": {
+       "name": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,30}$"
+       },
+       "title": {
+        "type": "string",
+        "maxLength": 80,
+        "pattern": "^[^\\u0000-\\u001f\\u007f<>]*$"
+       },
+       "cluster": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$"
+       },
+       "type": {
+        "enum": [
+         "automated",
+         "manual"
+        ],
+        "description": "automated — клоны шаблона; manual — существующие ВМ"
+       },
+       "assignment": {
+        "enum": [
+         "floating",
+         "dedicated"
+        ],
+        "description": "floating — любое свободное место; dedicated — своё место за пользователем"
+       },
+       "template": {
+        "type": "integer",
+        "minimum": 100,
+        "maximum": 999999999
+       },
+       "clone": {
+        "enum": [
+         "linked",
+         "full"
+        ]
+       },
+       "storage": {
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$"
+       },
+       "naming": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,40}\\{n\\}[a-z0-9-]{0,10}$",
+        "description": "имена ВМ, {n} — номер (001, 002…)"
+       },
+       "vmid_start": {
+        "type": "integer",
+        "minimum": 100,
+        "maximum": 999990000
+       },
+       "max": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2000
+       },
+       "min": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2000
+       },
+       "spare": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 500
+       },
+       "refresh": {
+        "enum": [
+         "on_logoff",
+         "never"
+        ]
+       },
+       "idle_power": {
+        "enum": [
+         "on",
+         "off",
+         "suspend"
+        ]
+       },
+       "idle_after_min": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 10080
+       },
+       "vms": {
+        "type": "array",
+        "uniqueItems": true,
+        "items": {
+         "type": "integer",
+         "minimum": 100,
+         "maximum": 999999999
+        },
+        "maxItems": 2000
+       },
+       "protocols": {
+        "type": "array",
+        "uniqueItems": true,
+        "minItems": 1,
+        "items": {
+         "enum": [
+          "spice",
+          "html5",
+          "rdp"
+         ]
+        }
+       },
+       "nodes": {
+        "type": "array",
+        "uniqueItems": true,
+        "items": {
+         "type": "string",
+         "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$"
+        },
+        "maxItems": 64
+       },
+       "enabled": {
+        "type": "boolean"
+       }
+      }
+     },
+     "maxItems": 200
+    },
+    "farms": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "name",
+       "cluster",
+       "hosts"
+      ],
+      "properties": {
+       "name": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,30}$"
+       },
+       "title": {
+        "type": "string",
+        "maxLength": 80,
+        "pattern": "^[^\\u0000-\\u001f\\u007f<>]*$"
+       },
+       "cluster": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$"
+       },
+       "hosts": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {
+         "type": "integer",
+         "minimum": 100,
+         "maximum": 999999999
+        },
+        "maxItems": 200
+       },
+       "max_sessions": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000
+       },
+       "enabled": {
+        "type": "boolean"
+       }
+      }
+     },
+     "maxItems": 100
+    },
+    "apps": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "name",
+       "farm",
+       "program"
+      ],
+      "properties": {
+       "name": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,30}$"
+       },
+       "title": {
+        "type": "string",
+        "maxLength": 80,
+        "pattern": "^[^\\u0000-\\u001f\\u007f<>]*$"
+       },
+       "farm": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,30}$"
+       },
+       "program": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 260,
+        "pattern": "^[^\\u0000-\\u001f\\u007f\"]+$",
+        "description": "псевдоним RemoteApp (||excel) или путь к программе на RDS-сервере"
+       },
+       "args": {
+        "type": "string",
+        "maxLength": 260,
+        "pattern": "^[^\\u0000-\\u001f\\u007f\"]*$"
+       },
+       "enabled": {
+        "type": "boolean"
+       }
+      }
+     },
+     "maxItems": 500
+    },
+    "stations": {
+     "type": "array",
+     "maxItems": 100,
+     "description": "группы физических станций (docs/STAGE10.md): компьютеры, к которым пользователи подключаются по RDP через шлюз консоли",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "name",
+       "hosts"
+      ],
+      "properties": {
+       "name": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,30}$"
+       },
+       "title": {
+        "type": "string",
+        "maxLength": 80,
+        "pattern": "^[^\\u0000-\\u001f\\u007f<>]*$"
+       },
+       "assignment": {
+        "enum": [
+         "floating",
+         "dedicated"
+        ],
+        "description": "floating — любая свободная станция группы; dedicated — своя станция за пользователем"
+       },
+       "port": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535
+       },
+       "sso": {
+        "type": "boolean",
+        "description": "единый вход: клиент передаёт станции учётные данные входа в VDI; false — станция спросит свои (локальные учётные записи, GNOME Remote Desktop)"
+       },
+       "wake": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "broadcast"
+        ],
+        "description": "Wake-on-LAN выключенных станций с mac",
+        "properties": {
+         "broadcast": {
+          "type": "string",
+          "pattern": "^(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(\\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}$",
+          "description": "широковещательный адрес подсети станций (направленный — маршрутизатор должен его пропускать)"
+         },
+         "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+         },
+         "wait_s": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 600,
+          "description": "сколько ждать, пока станция включится"
+         }
+        }
+       },
+       "hosts": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 2000,
+        "items": {
+         "type": "object",
+         "additionalProperties": false,
+         "required": [
+          "name",
+          "address"
+         ],
+         "properties": {
+          "name": {
+           "type": "string",
+           "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          },
+          "address": {
+           "type": "string",
+           "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9.-]{0,252}|[0-9A-Fa-f:]{2,39})$",
+           "description": "IP-адрес или имя станции, как его видит консоль"
+          },
+          "port": {
+           "type": "integer",
+           "minimum": 1,
+           "maximum": 65535
+          },
+          "mac": {
+           "type": "string",
+           "pattern": "^[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5}$"
+          },
+          "owner": {
+           "type": "string",
+           "maxLength": 300,
+           "pattern": "^(?:user:)?[^\\s:/@\\u0000-\\u001f\\u007f]{1,256}@[a-z][a-z0-9_-]{0,31}$",
+           "description": "владелец станции при dedicated: login@источник, как на портале"
+          },
+          "enabled": {
+           "type": "boolean"
+          }
+         }
+        }
+       },
+       "enabled": {
+        "type": "boolean"
+       }
+      }
+     }
+    },
+    "entitlements": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "to",
+       "subjects"
+      ],
+      "properties": {
+       "to": {
+        "type": "string",
+        "pattern": "^(pool|farm|app|station):[a-z][a-z0-9-]{0,30}$"
+       },
+       "subjects": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {
+         "type": "string",
+         "maxLength": 300,
+         "pattern": "^(?:user:[^\\s:/@\\u0000-\\u001f\\u007f]{1,256}|group:[^\\s@\\u0000-\\u001f\\u007f][^@\\u0000-\\u001f\\u007f]{0,255})@[a-z][a-z0-9_-]{0,31}$"
+        },
+        "maxItems": 1000
+       }
+      }
+     },
+     "maxItems": 1000
+    },
+    "clients": {
+     "type": "object",
+     "additionalProperties": false,
+     "description": "клиент VDI и тонкие клиенты: регистрация устройств и их политики",
+     "properties": {
+      "enabled": {
+       "type": "boolean",
+       "description": "API клиентов (/vdi/api/v1)"
+      },
+      "require_device": {
+       "type": "boolean",
+       "description": "вход через клиент — только с зарегистрированных устройств"
+      },
+      "browser": {
+       "type": "boolean",
+       "description": "вход на портал из браузера; false — только с клиентов"
+      },
+      "enrollment_ttl_h": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 720
+      },
+      "heartbeat_s": {
+       "type": "integer",
+       "minimum": 10,
+       "maximum": 600
+      },
+      "default_policy": {
+       "type": "string",
+       "pattern": "^[a-z][a-z0-9-]{0,30}$"
+      },
+      "policies": {
+       "type": "array",
+       "maxItems": 100,
+       "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "name"
+        ],
+        "properties": {
+         "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,30}$"
+         },
+         "title": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^[^\\u0000-\\u001f\\u007f<>]*$"
+         },
+         "autoconnect": {
+          "type": "string",
+          "pattern": "^(|(pool|farm|app|station):[a-z][a-z0-9-]{0,30})$",
+          "description": "пул, ферма, приложение или группа станций, которые клиент открывает сразу после входа (киоск)"
+         },
+         "protocols": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "maxItems": 2,
+          "items": {
+           "type": "string",
+           "enum": [
+            "spice",
+            "rdp"
+           ]
+          }
+         },
+         "usb": {
+          "type": "boolean"
+         },
+         "clipboard": {
+          "type": "boolean"
+         },
+         "audio": {
+          "type": "boolean"
+         },
+         "fullscreen": {
+          "type": "boolean"
+         },
+         "multimon": {
+          "type": "boolean"
+         },
+         "idle_logout_min": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1440
+         },
+         "on_disconnect": {
+          "type": "string",
+          "enum": [
+           "menu",
+           "logout"
+          ]
+         },
+         "rdp_cert": {
+          "type": "string",
+          "enum": [
+           "ignore",
+           "verify"
+          ]
+         },
+         "keyboard": {
+          "type": "string",
+          "pattern": "^[a-z]{2,8}(,[a-z]{2,8}){0,3}$"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "backup": {
+   "type": "object",
+   "additionalProperties": false,
+   "description": "Резервное копирование (docs/STAGE9.md): хранилища копий, копии на S3, сменные диски и ленты, пулы носителей, проверки восстановлением.",
+   "properties": {
+    "node": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$"
+    },
+    "rpo_hours": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 8760
+    },
+    "rotate_days": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 365
+    },
+    "staging": {
+     "type": "string",
+     "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$"
+    },
+    "repositories": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "name",
+       "type"
+      ],
+      "properties": {
+       "name": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,31}$"
+       },
+       "type": {
+        "enum": [
+         "dir",
+         "nfs",
+         "smb",
+         "lun"
+        ]
+       },
+       "node": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$"
+       },
+       "path": {
+        "type": "string",
+        "pattern": "^/[A-Za-z0-9_./-]{1,200}$"
+       },
+       "server": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_.:-]{1,253}$"
+       },
+       "export": {
+        "type": "string",
+        "pattern": "^/[A-Za-z0-9_./-]{0,200}$"
+       },
+       "options": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_.,=-]{1,200}$"
+       },
+       "share": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_.$ -]{1,80}$"
+       },
+       "username": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_.@-]{1,64}$"
+       },
+       "domain": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+       },
+       "device": {
+        "type": "string",
+        "pattern": "^/dev/[A-Za-z0-9_./:-]{1,200}$"
+       },
+       "nodes": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$"
+        }
+       }
+      }
+     }
+    },
+    "targets": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "name",
+       "type"
+      ],
+      "properties": {
+       "name": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,31}$"
+       },
+       "type": {
+        "enum": [
+         "s3",
+         "usb",
+         "tape"
+        ]
+       },
+       "node": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$"
+       },
+       "endpoint": {
+        "type": "string",
+        "pattern": "^https?://[A-Za-z0-9_.:\\[\\]-]{1,253}(/[A-Za-z0-9_./-]*)?$"
+       },
+       "region": {
+        "type": "string",
+        "pattern": "^[a-z0-9-]{1,64}$"
+       },
+       "bucket": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+       },
+       "prefix": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_.-]{0,64}(/[A-Za-z0-9_.-]{1,64}){0,4}$"
+       },
+       "access_key": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_+/=.-]{3,128}$"
+       },
+       "path_style": {
+        "type": "boolean"
+       },
+       "ca_file": {
+        "type": "string",
+        "pattern": "^/[A-Za-z0-9_./-]{1,200}$"
+       },
+       "immutable_days": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 36500
+       },
+       "storage_class": {
+        "type": "string",
+        "pattern": "^[A-Z_]{1,32}$"
+       },
+       "part_mib": {
+        "type": "integer",
+        "minimum": 5,
+        "maximum": 5120
+       },
+       "changer": {
+        "type": [
+         "string",
+         "null"
+        ],
+        "pattern": "^(auto|/dev/[A-Za-z0-9_./:-]{1,200})$"
+       },
+       "drives": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "pattern": "^(auto|/dev/[A-Za-z0-9_./:-]{1,200})$"
+        }
+       },
+       "block_kib": {
+        "type": "integer",
+        "minimum": 16,
+        "maximum": 1024
+       },
+       "dvcid": {
+        "type": "boolean"
+       }
+      }
+     }
+    },
+    "pools": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "name",
+       "target"
+      ],
+      "properties": {
+       "name": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,31}$"
+       },
+       "target": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,31}$"
+       },
+       "media_set": {
+        "enum": [
+         "never",
+         "day",
+         "week",
+         "month"
+        ]
+       },
+       "retention_days": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 36500
+       },
+       "offsite": {
+        "type": "boolean"
+       },
+       "barcodes": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9*?\\[\\]-]{1,32}$"
+       }
+      }
+     }
+    },
+    "copies": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "name",
+       "from",
+       "to",
+       "schedule"
+      ],
+      "properties": {
+       "name": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,31}$"
+       },
+       "from": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$"
+        }
+       },
+       "to": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,31}$"
+       },
+       "guests": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "all": {
+          "type": "boolean"
+         },
+         "names": {
+          "type": "array",
+          "items": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 128
+          }
+         },
+         "tags": {
+          "type": "array",
+          "items": {
+           "type": "string",
+           "pattern": "^[A-Za-z0-9_.+-]{1,64}$"
+          }
+         },
+         "pools": {
+          "type": "array",
+          "items": {
+           "type": "string",
+           "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+          }
+         },
+         "exclude": {
+          "type": "array",
+          "items": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 128
+          }
+         },
+         "random": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+         }
+        }
+       },
+       "select": {
+        "enum": [
+         "latest",
+         "new"
+        ]
+       },
+       "schedule": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+       },
+       "keep": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "last": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+         },
+         "hourly": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+         },
+         "daily": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+         },
+         "weekly": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+         },
+         "monthly": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+         },
+         "yearly": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+         }
+        }
+       },
+       "enabled": {
+        "type": "boolean"
+       }
+      }
+     }
+    },
+    "restore_tests": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "name",
+       "from",
+       "schedule"
+      ],
+      "properties": {
+       "name": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,31}$"
+       },
+       "from": {
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$"
+       },
+       "guests": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+         "all": {
+          "type": "boolean"
+         },
+         "names": {
+          "type": "array",
+          "items": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 128
+          }
+         },
+         "tags": {
+          "type": "array",
+          "items": {
+           "type": "string",
+           "pattern": "^[A-Za-z0-9_.+-]{1,64}$"
+          }
+         },
+         "pools": {
+          "type": "array",
+          "items": {
+           "type": "string",
+           "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+          }
+         },
+         "exclude": {
+          "type": "array",
+          "items": {
+           "type": "string",
+           "minLength": 1,
+           "maxLength": 128
+          }
+         },
+         "random": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+         }
+        }
+       },
+       "schedule": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200
+       },
+       "storage": {
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$"
+       },
+       "node": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$"
+       },
+       "boot": {
+        "type": "boolean"
+       },
+       "enabled": {
+        "type": "boolean"
+       }
+      }
+     }
+    }
+   }
+  },
+  "components": {
+   "type": "object",
+   "additionalProperties": false,
+   "properties": {
+    "cluster": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "name": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,14}$"
+      }
+     }
+    },
+    "tuning": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      }
+     }
+    },
+    "metrics": {
+     "type": "object",
+     "additionalProperties": false,
+     "description": "Metrics platform — a core component (always on)",
+     "properties": {
+      "enabled": {
+       "const": true
+      }
+     }
+    },
+    "san": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      }
+     }
+    },
+    "ceph": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "version": {
+       "enum": [
+        "squid",
+        "tentacle"
+       ]
+      },
+      "mons": {
+       "type": "array",
+       "items": {
+        "$ref": "#/$defs/hostname"
+       }
+      },
+      "mds": {
+       "type": "array",
+       "items": {
+        "$ref": "#/$defs/hostname"
+       }
+      },
+      "osd": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "devices": {
+         "oneOf": [
+          {
+           "const": "auto"
+          },
+          {
+           "type": "array",
+           "items": {
+            "type": "string"
+           }
+          }
+         ]
+        },
+        "min_size_gb": {
+         "type": "integer",
+         "minimum": 1
+        },
+        "device_class": {
+         "enum": [
+          "auto",
+          "hdd",
+          "ssd",
+          "nvme"
+         ]
+        },
+        "include_rotational": {
+         "type": "boolean"
+        },
+        "db_device": {
+         "type": "string"
+        },
+        "encrypted": {
+         "type": "boolean"
+        },
+        "db_wal": {
+         "enum": [
+          "auto",
+          "off"
+         ],
+         "description": "auto: DB/WAL of HDD OSDs on SSD/NVMe of the same node"
+        },
+        "db_size_percent": {
+         "type": "number",
+         "exclusiveMinimum": 0,
+         "maximum": 25,
+         "description": "DB size in % of the HDD (2 for RBD, 4 for object storage)"
+        }
+       }
+      },
+      "memory_fraction": {
+       "type": "number",
+       "exclusiveMinimum": 0,
+       "maximum": 0.9,
+       "description": "share of node RAM all OSDs of the node may use together (default 0.25)"
+      },
+      "pools": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "name"
+        ],
+        "properties": {
+         "name": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_.-]{1,64}$"
+         },
+         "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+         },
+         "min_size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+         },
+         "application": {
+          "enum": [
+           "rbd",
+           "cephfs",
+           "rgw"
+          ]
+         },
+         "device_class": {
+          "enum": [
+           "hdd",
+           "ssd",
+           "nvme"
+          ]
+         },
+         "storage_id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z][a-zA-Z0-9_.-]*$"
+         },
+         "content": {
+          "type": "array",
+          "items": {
+           "enum": [
+            "images",
+            "rootdir"
+           ]
+          }
+         },
+         "target_size_ratio": {
+          "type": "number",
+          "minimum": 0
+         }
+        }
+       }
+      },
+      "pools_by_class": {
+       "enum": [
+        "auto",
+        "off"
+       ],
+       "description": "auto: fast + HDD OSDs and no explicit pools -> pools vm + vm-bulk"
+      },
+      "cephfs": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "enabled": {
+         "type": "boolean"
+        },
+        "name": {
+         "type": "string",
+         "pattern": "^[a-zA-Z0-9_-]{1,32}$"
+        },
+        "storage_id": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    },
+    "sdn": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "default_zone": {
+       "$ref": "#/$defs/sdnid"
+      },
+      "vlans": {
+       "type": "array",
+       "description": "Shortcut: VLANs to publish as VNets in the default VLAN zone. Items: object or 'A-B' range string",
+       "items": {
+        "oneOf": [
+         {
+          "type": "string",
+          "pattern": "^[0-9]{1,4}(-[0-9]{1,4})?$"
+         },
+         {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+           "id"
+          ],
+          "properties": {
+           "id": {
+            "$ref": "#/$defs/vlan"
+           },
+           "name": {
+            "$ref": "#/$defs/sdnid"
+           },
+           "alias": {
+            "type": "string",
+            "maxLength": 256
+           },
+           "zone": {
+            "$ref": "#/$defs/sdnid"
+           },
+           "cidr": {
+            "$ref": "#/$defs/cidr"
+           },
+           "gateway": {
+            "$ref": "#/$defs/ipv4"
+           },
+           "snat": {
+            "type": "boolean"
+           },
+           "dhcp_range": {
+            "type": "array",
+            "items": {
+             "type": "string",
+             "pattern": "^[0-9.]+-[0-9.]+$"
+            }
+           },
+           "dns_zone_prefix": {
+            "type": "string"
+           }
+          }
+         }
+        ]
+       }
+      },
+      "zones": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "id",
+         "type"
+        ],
+        "properties": {
+         "id": {
+          "$ref": "#/$defs/sdnid"
+         },
+         "type": {
+          "enum": [
+           "simple",
+           "vlan",
+           "qinq",
+           "vxlan",
+           "evpn"
+          ]
+         },
+         "bridge": {
+          "type": "string"
+         },
+         "tag": {
+          "$ref": "#/$defs/vlan"
+         },
+         "vlan_protocol": {
+          "enum": [
+           "802.1q",
+           "802.1ad"
+          ]
+         },
+         "mtu": {
+          "type": "integer"
+         },
+         "nodes": {
+          "type": "array",
+          "items": {
+           "$ref": "#/$defs/hostname"
+          }
+         },
+         "peers": {
+          "type": "array",
+          "items": {
+           "$ref": "#/$defs/ipv4"
+          }
+         },
+         "controller": {
+          "$ref": "#/$defs/sdnid"
+         },
+         "vrf_vxlan": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16777215
+         },
+         "exitnodes": {
+          "type": "array",
+          "items": {
+           "$ref": "#/$defs/hostname"
+          }
+         },
+         "ipam": {
+          "type": "string"
+         },
+         "dhcp": {
+          "enum": [
+           "dnsmasq"
+          ]
+         },
+         "dns": {
+          "type": "string"
+         },
+         "reversedns": {
+          "type": "string"
+         },
+         "dnszone": {
+          "type": "string"
+         }
+        }
+       }
+      },
+      "vnets": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "id",
+         "zone"
+        ],
+        "properties": {
+         "id": {
+          "$ref": "#/$defs/sdnid"
+         },
+         "zone": {
+          "$ref": "#/$defs/sdnid"
+         },
+         "tag": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16777215
+         },
+         "alias": {
+          "type": "string",
+          "maxLength": 256
+         },
+         "vlanaware": {
+          "type": "boolean"
+         },
+         "isolate_ports": {
+          "type": "boolean"
+         }
+        }
+       }
+      },
+      "subnets": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "vnet",
+         "cidr"
+        ],
+        "properties": {
+         "vnet": {
+          "$ref": "#/$defs/sdnid"
+         },
+         "cidr": {
+          "$ref": "#/$defs/cidr"
+         },
+         "gateway": {
+          "$ref": "#/$defs/ipv4"
+         },
+         "snat": {
+          "type": "boolean"
+         },
+         "dhcp_range": {
+          "type": "array",
+          "items": {
+           "type": "string",
+           "pattern": "^[0-9.]+-[0-9.]+$"
+          }
+         },
+         "dns_zone_prefix": {
+          "type": "string"
+         }
+        }
+       }
+      },
+      "controllers": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "id",
+         "type"
+        ],
+        "properties": {
+         "id": {
+          "$ref": "#/$defs/sdnid"
+         },
+         "type": {
+          "enum": [
+           "evpn",
+           "bgp",
+           "isis"
+          ]
+         },
+         "asn": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+         },
+         "peers": {
+          "type": "array",
+          "items": {
+           "$ref": "#/$defs/ipv4"
+          }
+         },
+         "node": {
+          "$ref": "#/$defs/hostname"
+         },
+         "ebgp": {
+          "type": "boolean"
+         },
+         "isis_domain": {
+          "type": "string"
+         },
+         "isis_ifaces": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         }
+        }
+       }
+      },
+      "ipams": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "id",
+         "type"
+        ],
+        "properties": {
+         "id": {
+          "$ref": "#/$defs/sdnid"
+         },
+         "type": {
+          "enum": [
+           "pve",
+           "netbox",
+           "phpipam"
+          ]
+         },
+         "url": {
+          "type": "string"
+         },
+         "token_secret": {
+          "type": "string",
+          "description": "Name of a key in secrets.json"
+         },
+         "section": {
+          "type": "integer"
+         }
+        }
+       }
+      },
+      "fabric": {
+       "type": "object",
+       "additionalProperties": false,
+       "description": "Tulpar SDN fabric: EVPN-VXLAN over an EVI SDN fabric (WireGuard full mesh or routed OpenFabric/OSPF), one per EVI cluster, stretched over its sites (docs/ru/FABRIC.md)",
+       "properties": {
+        "underlay": {
+         "enum": [
+          "wireguard",
+          "openfabric",
+          "ospf"
+         ],
+         "description": "wireguard (default): encrypted full mesh between the nodes; openfabric | ospf: the customer's routed DC network (nodes[].fabric.interfaces)"
+        },
+        "prefix": {
+         "$ref": "#/$defs/cidr",
+         "description": "default 10.250.0.0/23: lower half = WireGuard tunnels, upper half = loopbacks"
+        },
+        "loopbacks": {
+         "$ref": "#/$defs/cidr",
+         "description": "explicit loopback range (fabric ip_prefix)"
+        },
+        "tunnels": {
+         "$ref": "#/$defs/cidr",
+         "description": "explicit WireGuard tunnel range"
+        },
+        "port": {
+         "type": "integer",
+         "minimum": 1,
+         "maximum": 65535,
+         "description": "WireGuard listen port (51820)"
+        },
+        "keepalive": {
+         "type": "integer",
+         "minimum": 0,
+         "maximum": 65535,
+         "description": "WireGuard PersistentKeepalive, seconds (25); 0 = off"
+        },
+        "asn": {
+         "type": "integer",
+         "minimum": 1,
+         "maximum": 4294967294,
+         "description": "BGP AS of the EVPN controller"
+        },
+        "zone": {
+         "$ref": "#/$defs/sdnid",
+         "description": "EVPN zone id (default fabric)"
+        },
+        "vrf_vxlan": {
+         "$ref": "#/$defs/vni",
+         "description": "L3 VNI of the zone VRF (4000)"
+        },
+        "exit_nodes": {
+         "oneOf": [
+          {
+           "const": "auto"
+          },
+          {
+           "type": "array",
+           "uniqueItems": true,
+           "items": {
+            "$ref": "#/$defs/hostname"
+           }
+          }
+         ],
+         "description": "auto: first node of every site of the cluster (two nodes on a single site); or a list of nodes; [] = no exit nodes"
+        },
+        "exit_primary": {
+         "oneOf": [
+          {
+           "type": "null"
+          },
+          {
+           "$ref": "#/$defs/hostname"
+          }
+         ],
+         "description": "exit node forced first for egress (exitnodes-primary)"
+        },
+        "exit_local_routing": {
+         "type": "boolean",
+         "description": "exitnodes-local-routing"
+        },
+        "interconnect": {
+         "description": "join several clusters by EVPN (same VNets, subnets and anycast gateway in every cluster): auto = on with several clusters over the wireguard underlay",
+         "oneOf": [
+          {
+           "type": "boolean"
+          },
+          {
+           "const": "auto"
+          }
+         ]
+        },
+        "local_exit": {
+         "type": "boolean",
+         "description": "with interconnect: VMs leave through the exit nodes of their own cluster, other clusters' exit nodes are the fallback (default true)"
+        },
+        "advertise_subnets": {
+         "type": "boolean",
+         "description": "Type-5 prefixes instead of Type-2 MAC/IP routes"
+        },
+        "mtu": {
+         "oneOf": [
+          {
+           "const": "auto"
+          },
+          {
+           "type": "integer",
+           "minimum": 576,
+           "maximum": 9216
+          }
+         ],
+         "description": "VNet MTU; auto = underlay MTU - overhead (WireGuard 60 + VXLAN 50, not above the wg0 MTU 1420 - 50; routed: 50)"
+        },
+        "underlay_mtu": {
+         "oneOf": [
+          {
+           "type": "null"
+          },
+          {
+           "type": "integer",
+           "minimum": 576,
+           "maximum": 9216
+          }
+         ],
+         "description": "default: network.management.mtu or 1500"
+        },
+        "vnets": {
+         "type": "array",
+         "description": "EVPN VNets stretched over all sites of the cluster (anycast gateway on every node)",
+         "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+           "id",
+           "vni"
+          ],
+          "properties": {
+           "id": {
+            "$ref": "#/$defs/sdnid"
+           },
+           "vni": {
+            "$ref": "#/$defs/vni"
+           },
+           "cidr": {
+            "$ref": "#/$defs/cidr"
+           },
+           "gateway": {
+            "$ref": "#/$defs/ipv4"
+           },
+           "snat": {
+            "type": "boolean"
+           },
+           "alias": {
+            "type": "string",
+            "maxLength": 256
+           }
+          }
+         }
+        },
+        "ipam": {
+         "type": "object",
+         "description": "IPAM of the fabric: pools of address space and VNIs; dedicated segments (VNets) and tenants (VRFs) allocated from them (docs/ru/FABRIC.md §12)",
+         "additionalProperties": false,
+         "properties": {
+          "pools": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+             "name",
+             "cidr",
+             "vni"
+            ],
+            "properties": {
+             "name": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,19}$"
+             },
+             "cidr": {
+              "type": "string",
+              "maxLength": 18
+             },
+             "prefix": {
+              "type": "integer",
+              "minimum": 16,
+              "maximum": 29
+             },
+             "vni": {
+              "type": "string",
+              "pattern": "^\\s*[0-9]{1,8}\\s*-\\s*[0-9]{1,8}\\s*$"
+             },
+             "snat": {
+              "type": "boolean"
+             },
+             "reserve_first": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65000
+             },
+             "description": {
+              "type": "string",
+              "maxLength": 200
+             }
+            }
+           }
+          },
+          "tenants": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+             "name",
+             "vrf_vxlan"
+            ],
+            "properties": {
+             "name": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]{0,7}$"
+             },
+             "vrf_vxlan": {
+              "$ref": "#/$defs/vni"
+             },
+             "owner": {
+              "type": "string",
+              "maxLength": 120
+             }
+            }
+           }
+          },
+          "segments": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+             "id",
+             "pool",
+             "cidr",
+             "vni",
+             "gateway"
+            ],
+            "properties": {
+             "id": {
+              "$ref": "#/$defs/sdnid"
+             },
+             "pool": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,19}$"
+             },
+             "tenant": {
+              "type": "string",
+              "pattern": "^([a-z][a-z0-9]{0,7})?$"
+             },
+             "cidr": {
+              "$ref": "#/$defs/cidr"
+             },
+             "vni": {
+              "$ref": "#/$defs/vni"
+             },
+             "gateway": {
+              "$ref": "#/$defs/ipv4"
+             },
+             "snat": {
+              "type": "boolean"
+             },
+             "owner": {
+              "type": "string",
+              "maxLength": 120
+             },
+             "reservations": {
+              "type": "array",
+              "items": {
+               "type": "object",
+               "additionalProperties": false,
+               "required": [
+                "ip",
+                "name"
+               ],
+               "properties": {
+                "ip": {
+                 "$ref": "#/$defs/ipv4"
+                },
+                "name": {
+                 "type": "string",
+                 "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$"
+                },
+                "mac": {
+                 "type": "string",
+                 "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"
+                }
+               }
+              }
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "powerdns": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "instances": {
+       "type": "array",
+       "maxItems": 2,
+       "items": {
+        "$ref": "#/$defs/instance"
+       }
+      },
+      "size": {
+       "$ref": "#/$defs/guestSize"
+      },
+      "extra_zones": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "maxLength": 253,
+        "pattern": "^[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?(\\.[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)*\\.?$"
+       }
+      },
+      "forwarders": {
+       "type": "array",
+       "items": {
+        "$ref": "#/$defs/ipv4"
+       }
+      },
+      "allow_recursion_from": {
+       "type": "array",
+       "items": {
+        "$ref": "#/$defs/cidr"
+       }
+      },
+      "sdn_integration": {
+       "type": "boolean"
+      }
+     }
+    },
+    "samba_ad": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "realm": {
+       "type": "string",
+       "pattern": "^([A-Za-z0-9-]+\\.)+[A-Za-z0-9-]+$"
+      },
+      "netbios": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,14}$"
+      },
+      "instances": {
+       "type": "array",
+       "maxItems": 2,
+       "items": {
+        "$ref": "#/$defs/instance"
+       }
+      },
+      "size": {
+       "$ref": "#/$defs/guestSize"
+      },
+      "evi_realm": {
+       "type": "boolean"
+      },
+      "pve_realm": {
+       "type": "boolean",
+       "deprecated": true
+      },
+      "base_ou": {
+       "type": "string",
+       "pattern": "^[^\\x00-\\x1f\\x7f]{1,512}$"
+      }
+     }
+    },
+    "lb": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "vip": {
+       "$ref": "#/$defs/ipv4"
+      },
+      "vrid": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 255
+      },
+      "instances": {
+       "type": "array",
+       "maxItems": 2,
+       "items": {
+        "$ref": "#/$defs/instance"
+       }
+      },
+      "size": {
+       "$ref": "#/$defs/guestSize"
+      },
+      "publish_gui": {
+       "type": "boolean",
+       "deprecated": true,
+       "description": "no effect: the nodes have no web interface of the base system (closed in 1.18.0, gone in 1.22.0)"
+      },
+      "publish_pve_gui": {
+       "type": "boolean",
+       "deprecated": true,
+       "description": "old name of publish_gui (no effect since 1.18.0)"
+      },
+      "services": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "name",
+         "port",
+         "backends"
+        ],
+        "properties": {
+         "name": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"
+         },
+         "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+         },
+         "mode": {
+          "enum": [
+           "tcp",
+           "http"
+          ]
+         },
+         "balance": {
+          "enum": [
+           "roundrobin",
+           "leastconn",
+           "source"
+          ]
+         },
+         "check": {
+          "enum": [
+           "tcp",
+           "http",
+           "ssl",
+           "none"
+          ]
+         },
+         "check_path": {
+          "type": "string"
+         },
+         "backends": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+           "type": "string",
+           "pattern": "^[A-Za-z0-9.:_-]+:[0-9]{1,5}$"
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "pbs": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "mode": {
+       "enum": [
+        "lxc",
+        "external"
+       ]
+      },
+      "instance": {
+       "$ref": "#/$defs/instance"
+      },
+      "size": {
+       "$ref": "#/$defs/guestSize"
+      },
+      "external_host": {
+       "type": "string"
+      },
+      "datastore": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_-]{1,32}$"
+      },
+      "datastore_size_gb": {
+       "type": "integer",
+       "minimum": 8
+      },
+      "datastore_storage": {
+       "type": "string"
+      },
+      "schedule": {
+       "type": "string"
+      },
+      "keep": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "last": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "daily": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "weekly": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "monthly": {
+         "type": "integer",
+         "minimum": 0
+        },
+        "yearly": {
+         "type": "integer",
+         "minimum": 0
+        }
+       }
+      },
+      "encryption": {
+       "type": "boolean"
+      }
+     }
+    },
+    "backup": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      }
+     }
+    },
+    "devops": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "k8s_version": {
+       "type": "string",
+       "pattern": "^1\\.[0-9]{2}$"
+      },
+      "control_planes": {
+       "type": "integer",
+       "enum": [
+        1,
+        3,
+        5,
+        7
+       ],
+       "description": "control-plane VMs (etcd quorum: odd), each on its own hypervisor"
+      },
+      "workers": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 32,
+       "description": "worker VMs, each on its own hypervisor"
+      },
+      "cilium_tunnel": {
+       "enum": [
+        "geneve",
+        "vxlan"
+       ],
+       "description": "Cilium tunnel protocol (routing mode tunnel), default geneve"
+      },
+      "ingress": {
+       "type": "object",
+       "additionalProperties": false,
+       "description": "Traefik ingress: replicas, routes (IngressRoute) and middlewares managed from the console",
+       "properties": {
+        "replicas": {
+         "oneOf": [
+          {
+           "type": "integer",
+           "minimum": 1,
+           "maximum": 32
+          },
+          {
+           "const": "auto"
+          }
+         ]
+        },
+        "routes": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+           "name",
+           "host",
+           "service"
+          ],
+          "properties": {
+           "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$"
+           },
+           "host": {
+            "type": "string",
+            "pattern": "^(\\*\\.)?([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z]{2,63}$"
+           },
+           "path": {
+            "type": "string",
+            "pattern": "^/[A-Za-z0-9._~/%-]*$"
+           },
+           "service": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+             "name",
+             "port"
+            ],
+            "properties": {
+             "namespace": {
+              "type": "string",
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+             },
+             "name": {
+              "type": "string",
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+             },
+             "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+             }
+            }
+           },
+           "tls": {
+            "type": "boolean"
+           },
+           "middlewares": {
+            "type": "array",
+            "items": {
+             "type": "string"
+            }
+           }
+          }
+         }
+        },
+        "middlewares": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+           "name",
+           "type"
+          ],
+          "properties": {
+           "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,40}[a-z0-9])?$"
+           },
+           "type": {
+            "enum": [
+             "redirect_https",
+             "ip_allow",
+             "basic_auth",
+             "headers",
+             "strip_prefix",
+             "rate_limit"
+            ]
+           },
+           "sources": {
+            "type": "array",
+            "items": {
+             "$ref": "#/$defs/cidr"
+            }
+           },
+           "secret": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+           },
+           "sts_seconds": {
+            "type": "integer",
+            "minimum": 0
+           },
+           "frame_deny": {
+            "type": "boolean"
+           },
+           "prefixes": {
+            "type": "array",
+            "items": {
+             "type": "string",
+             "pattern": "^/"
+            }
+           },
+           "average": {
+            "type": "integer",
+            "minimum": 1
+           },
+           "burst": {
+            "type": "integer",
+            "minimum": 1
+           }
+          }
+         }
+        }
+       }
+      },
+      "cp_size": {
+       "$ref": "#/$defs/guestSize"
+      },
+      "worker_size": {
+       "$ref": "#/$defs/guestSize"
+      },
+      "pod_cidr": {
+       "$ref": "#/$defs/cidr"
+      },
+      "service_cidr": {
+       "$ref": "#/$defs/cidr"
+      },
+      "cilium_version": {
+       "type": "string"
+      },
+      "helm_version": {
+       "type": "string"
+      },
+      "gitlab": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "enabled": {
+         "type": "boolean"
+        },
+        "hostname": {
+         "type": "string"
+        },
+        "chart_version": {
+         "type": "string"
+        },
+        "runner": {
+         "type": "boolean"
+        }
+       }
+      },
+      "harbor": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "enabled": {
+         "type": "boolean"
+        },
+        "hostname": {
+         "type": "string"
+        },
+        "chart_version": {
+         "type": "string"
+        },
+        "proxy_cache": {
+         "type": "boolean"
+        }
+       }
+      },
+      "storage_class": {
+       "enum": [
+        "auto",
+        "ceph-rbd",
+        "local-path"
+       ]
+      },
+      "cpu_type": {
+       "type": "string",
+       "pattern": "^[A-Za-z0-9_.-]+$",
+       "description": "CPU type of the Kubernetes VMs (default host; x86-64-v3 for live-migration across CPU generations)"
+      },
+      "ldap": {
+       "type": "boolean"
+      },
+      "node_names": {
+       "type": "string",
+       "enum": [
+        "ordinal",
+        "legacy"
+       ]
+      }
+     }
+    },
+    "hoststore": {
+     "type": "object",
+     "additionalProperties": false,
+     "description": "HostStore SDS: VM disks on the disks of the nodes themselves (write log on NVMe, EC segments on HDD); QEMU opens the volumes over NBD. Local EVI storage: every node has its own volumes (HostStore ADR 0009). amd64 only.",
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "storage_id": {
+       "type": "string",
+       "pattern": "^[a-z][a-z0-9-]{1,30}[a-z0-9]$",
+       "description": "EVI storage id (default hoststore)"
+      },
+      "ec": {
+       "enum": [
+        "auto",
+        "1+2",
+        "3+2",
+        "4+2",
+        "3+3",
+        "2+4"
+       ],
+       "description": "EC scheme of new segments; auto — by the number of disks, on a new node refined by the HostStore advisor"
+      },
+      "nodes": {
+       "type": "object",
+       "description": "nodes with HostStore: node name → its disks (by-id) or lab: true",
+       "additionalProperties": {
+        "$ref": "#/$defs/hoststoreNode"
+       }
+      }
+     }
+    },
+    "migrator": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "file_roots": {
+       "type": "array",
+       "items": {
+        "type": "string",
+        "pattern": "^/"
+       }
+      }
+     }
+    },
+    "provision": {
+     "type": "object",
+     "additionalProperties": false,
+     "description": "Automatic provisioning of cluster servers (docs/STAGE7.md): PXE/iPXE and BMC (Redfish)",
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "mode": {
+       "enum": [
+        "proxy",
+        "dhcp",
+        "off"
+       ],
+       "description": "PXE: proxy — boot options next to an existing DHCP server; dhcp — own range (dedicated network); off — BMC installs only"
+      },
+      "interface": {
+       "type": "string",
+       "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}$",
+       "description": "interface of the controller that answers PXE (default vmbr0)"
+      },
+      "range": {
+       "type": "array",
+       "minItems": 2,
+       "maxItems": 2,
+       "items": {
+        "$ref": "#/$defs/ipv4"
+       },
+       "description": "dhcp mode: first and last address lent to booting servers"
+      },
+      "http_port": {
+       "type": "integer",
+       "minimum": 1024,
+       "maximum": 65535
+      },
+      "image": {
+       "type": "string",
+       "pattern": "^[A-Za-z][A-Za-z0-9_.-]*:iso/[A-Za-z0-9][A-Za-z0-9._+-]*\\.iso$",
+       "description": "the Tulpar ISO in an EVI storage of the controller, e.g. local:iso/tulpar.iso"
+      },
+      "approval": {
+       "enum": [
+        "planned",
+        "none"
+       ],
+       "description": "planned — servers matching a seed node (match) install without a person; none — every server waits for approval"
+      },
+      "confirm_host_key": {
+       "type": "boolean",
+       "description": "a person confirms the SSH host key of an installed server (its fingerprint on the server's own screen) before it joins its cluster — on by default: the identity of a server in the provisioning network is its own word (the audit of 1.18.0, CORE-03)"
+      },
+      "bmc": {
+       "type": "array",
+       "maxItems": 1000,
+       "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "address",
+         "user",
+         "password_secret"
+        ],
+        "properties": {
+         "address": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9.:-]{0,252}$"
+         },
+         "user": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._@-]{1,64}$"
+         },
+         "password_secret": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+         },
+         "tls_fingerprint": {
+          "type": "string",
+          "pattern": "^([0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}$"
+         },
+         "insecure": {
+          "type": "boolean"
+         },
+         "node": {
+          "$ref": "#/$defs/hostname"
+         }
+        }
+       }
+      },
+      "autopilot": {
+       "type": "object",
+       "additionalProperties": false,
+       "description": "1.15.0 (docs/STAGE15.md §4): the autopilot drives a server from power-on to a ready node",
+       "properties": {
+        "enabled": {
+         "type": "boolean"
+        },
+        "parallel": {
+         "type": "integer",
+         "minimum": 1,
+         "maximum": 64,
+         "description": "servers prepared at once (BIOS, installation, first boot)"
+        },
+        "require": {
+         "type": "object",
+         "additionalProperties": false,
+         "properties": {
+          "memory_gib": {
+           "type": "number",
+           "minimum": 1,
+           "maximum": 1048576
+          },
+          "cpus": {
+           "type": "integer",
+           "minimum": 1,
+           "maximum": 65536
+          },
+          "virtualization": {
+           "type": "boolean"
+          },
+          "uefi": {
+           "type": "boolean"
+          },
+          "nics_up": {
+           "type": "integer",
+           "minimum": 0,
+           "maximum": 64
+          },
+          "system_disk_gib": {
+           "type": "number",
+           "minimum": 1,
+           "maximum": 1048576
+          }
+         }
+        },
+        "firmware": {
+         "type": "array",
+         "maxItems": 32,
+         "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+           "component",
+           "min"
+          ],
+          "properties": {
+           "component": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9 ._()/-]{1,64}$"
+           },
+           "min": {
+            "type": "string",
+            "pattern": "^[0-9A-Za-z][0-9A-Za-z._-]{0,31}$"
+           },
+           "level": {
+            "type": "string",
+            "enum": [
+             "fail",
+             "warn"
+            ],
+            "description": "fail (default): an older version stops the installation; warn: only reported"
+           }
+          }
+         }
+        },
+        "bios": {
+         "oneOf": [
+          {
+           "type": "string",
+           "enum": [
+            "virtualization"
+           ]
+          },
+          {
+           "type": "object",
+           "additionalProperties": false,
+           "properties": {
+            "profile": {
+             "type": "string",
+             "enum": [
+              "virtualization"
+             ]
+            },
+            "attributes": {
+             "type": "object",
+             "maxProperties": 64,
+             "propertyNames": {
+              "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+             },
+             "additionalProperties": {
+              "type": [
+               "string",
+               "integer",
+               "boolean"
+              ]
+             }
+            }
+           }
+          }
+         ]
+        },
+        "burnin_minutes": {
+         "type": "integer",
+         "minimum": 0,
+         "maximum": 1440
+        }
+       }
+      }
+     }
+    },
+    "dataservices": {
+     "type": "object",
+     "additionalProperties": false,
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "vmid_base": {
+       "type": "integer",
+       "minimum": 100,
+       "maximum": 999990000
+      },
+      "network": {
+       "type": "object",
+       "additionalProperties": false,
+       "properties": {
+        "bridge": {
+         "type": "string",
+         "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,15}$"
+        },
+        "vlan": {
+         "$ref": "#/$defs/vlan"
+        },
+        "cidr": {
+         "type": "string"
+        },
+        "gateway": {
+         "type": "string",
+         "pattern": "^(\\d{1,3}\\.){3}\\d{1,3}$"
+        },
+        "pool": {
+         "type": "string",
+         "pattern": "^\\s*(\\d{1,3}\\.){3}\\d{1,3}\\s*-\\s*(\\d{1,3}\\.){3}\\d{1,3}\\s*$"
+        },
+        "nameservers": {
+         "type": "array",
+         "items": {
+          "type": "string",
+          "pattern": "^(\\d{1,3}\\.){3}\\d{1,3}$"
+         },
+         "maxItems": 4
+        }
+       }
+      },
+      "instances": {
+       "type": "array",
+       "maxItems": 40,
+       "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "name",
+         "kind"
+        ],
+        "properties": {
+         "name": {
+          "type": "string",
+          "maxLength": 20
+         },
+         "kind": {
+          "enum": [
+           "postgresql",
+           "mariadb",
+           "redis",
+           "valkey",
+           "rabbitmq",
+           "keycloak",
+           "openbao",
+           "ansible",
+           "puppet",
+           "jenkins"
+          ]
+         },
+         "mode": {
+          "enum": [
+           "single",
+           "ha"
+          ]
+         },
+         "scheme": {
+          "type": "string",
+          "maxLength": 20
+         },
+         "members": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 7
+         },
+         "size": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+           "cores": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 128
+           },
+           "memory_mb": {
+            "type": "integer",
+            "minimum": 512,
+            "maximum": 1048576
+           },
+           "disk_gb": {
+            "type": "integer",
+            "minimum": 8,
+            "maximum": 65536
+           }
+          }
+         },
+         "vip": {
+          "type": "string",
+          "pattern": "^(\\d{1,3}\\.){3}\\d{1,3}$"
+         },
+         "ro_vip": {
+          "type": "string",
+          "pattern": "^(\\d{1,3}\\.){3}\\d{1,3}$"
+         },
+         "vrid": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 255
+         },
+         "nodes": {
+          "type": "array",
+          "maxItems": 7,
+          "items": {
+           "type": "string"
+          }
+         },
+         "ips": {
+          "type": "array",
+          "maxItems": 7,
+          "items": {
+           "type": "string",
+           "pattern": "^(\\d{1,3}\\.){3}\\d{1,3}$"
+          }
+         },
+         "vmids": {
+          "type": "array",
+          "maxItems": 7,
+          "items": {
+           "type": "integer",
+           "minimum": 100,
+           "maximum": 999999999
+          }
+         },
+         "options": {
+          "type": "object"
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "availability_groups": {
+   "type": "array",
+   "description": "Where guests may run; become EVI HA rules (node-affinity / resource-affinity)",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "name",
+     "members",
+     "policy"
+    ],
+    "properties": {
+     "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,30}$"
+     },
+     "cluster": {
+      "$ref": "#/$defs/clusterName"
+     },
+     "members": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "tags": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "pattern": "^[a-z0-9_][a-z0-9_+.-]{0,63}$"
+        }
+       },
+       "vmids": {
+        "type": "array",
+        "items": {
+         "type": "integer",
+         "minimum": 100,
+         "maximum": 999999999
+        }
+       }
+      }
+     },
+     "policy": {
+      "enum": [
+       "together",
+       "apart",
+       "spread_sites",
+       "spread_zones",
+       "pin_site",
+       "pin_nodes"
+      ]
+     },
+     "site": {
+      "$ref": "#/$defs/siteName"
+     },
+     "nodes": {
+      "type": "array",
+      "items": {
+       "$ref": "#/$defs/hostname"
+      }
+     },
+     "strict": {
+      "type": "boolean"
+     },
+     "state": {
+      "enum": [
+       "started",
+       "stopped",
+       "ignored"
+      ]
+     },
+     "description": {
+      "type": "string",
+      "maxLength": 256
+     }
+    }
+   }
+  },
+  "resource_pools": {
+   "type": "array",
+   "description": "Resource pools (pools of EVI with a quota, a CPU priority and an alert threshold, docs/STAGE14.md §2)",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "name"
+    ],
+    "properties": {
+     "name": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,31}(/[A-Za-z0-9][A-Za-z0-9._-]{0,31}){0,2}$"
+     },
+     "cluster": {
+      "$ref": "#/$defs/clusterName"
+     },
+     "title": {
+      "type": "string",
+      "maxLength": 200
+     },
+     "priority": {
+      "oneOf": [
+       {
+        "enum": [
+         "low",
+         "normal",
+         "high"
+        ]
+       },
+       {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000
+       }
+      ]
+     },
+     "quota": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "vcpus": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000000
+       },
+       "memory_gib": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100000000
+       },
+       "disk_gib": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000000000
+       },
+       "guests": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1000000
+       }
+      }
+     },
+     "alert_pct": {
+      "type": "integer",
+      "minimum": 50,
+      "maximum": 100
+     }
+    }
+   }
+  },
+  "folders": {
+   "type": "array",
+   "description": "The folder tree of guests and templates (docs/STAGE14.md §4.1): a guest's folder is its tag tulpar-folder-<id>",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "id",
+     "name"
+    ],
+    "properties": {
+     "id": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 999999
+     },
+     "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+     },
+     "parent": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 1,
+      "maximum": 999999
+     }
+    }
+   }
+  },
+  "tag_colors": {
+   "type": "object",
+   "description": "Colours of tags of guests (docs/STAGE14.md §4.2): «#rrggbb», go to tag-style of every cluster",
+   "propertyNames": {
+    "pattern": "^[a-z0-9_][a-z0-9_+.-]{0,63}$"
+   },
+   "additionalProperties": {
+    "type": "string",
+    "pattern": "^#[0-9a-fA-F]{6}$"
+   }
+  },
+  "api": {
+   "type": "object",
+   "description": "The integration API (docs/STAGE24.md): its port on the console's address and the networks it is open to (default: the management network)",
+   "additionalProperties": false,
+   "properties": {
+    "port": {
+     "type": "integer",
+     "minimum": 1024,
+     "maximum": 65535
+    },
+    "allow": {
+     "type": "array",
+     "maxItems": 64,
+     "items": {
+      "type": "string",
+      "maxLength": 64
+     }
+    },
+    "limits": {
+     "type": "object",
+     "additionalProperties": false,
+     "description": "1.25.0: the limits of the API's applications (docs/STAGE25.md); absent — 50 reads a second, 60 changes a minute, 20 running tasks",
+     "properties": {
+      "reads_per_second": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 10000
+      },
+      "changes_per_minute": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 100000
+      },
+      "tasks": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 1000
+      }
+     }
+    }
+   }
+  }
+ }
+}

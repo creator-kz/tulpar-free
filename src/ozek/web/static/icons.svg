@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+<!-- SPDX-License-Identifier: BUSL-1.1 -->
+<!-- Tulpar's own icons of the inventory (docs/STAGE18.md §3): drawn here, plain shapes in the current colour. -->
+<symbol id="view-hosts" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="12" height="5" rx="1"/><rect x="2" y="9" width="12" height="5" rx="1"/></g><circle cx="4.6" cy="4.5" r=".9" fill="currentColor"/><circle cx="4.6" cy="11.5" r=".9" fill="currentColor"/></symbol>
+<symbol id="view-vms" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.8" y="2.5" width="12.4" height="8.6" rx="1"/><path d="M5.5 14h5M8 11.1V14"/></g><rect x="4.4" y="5" width="3.4" height="3.4" rx=".5" fill="currentColor"/></symbol>
+<symbol id="view-storage" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4"><ellipse cx="8" cy="3.6" rx="5.6" ry="1.9"/><path d="M2.4 3.6v8.8c0 1 2.5 1.9 5.6 1.9s5.6-.9 5.6-1.9V3.6"/><path d="M2.4 8c0 1 2.5 1.9 5.6 1.9s5.6-.9 5.6-1.9"/></g></symbol>
+<symbol id="view-network" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="3.2" r="1.8"/><circle cx="3.2" cy="12.6" r="1.8"/><circle cx="12.8" cy="12.6" r="1.8"/><path d="M7 4.8 4.2 11M9 4.8l2.8 6.2M5 12.6h6"/></g></symbol>
+<symbol id="site" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 14V5.5L8 2l5.5 3.5V14z"/><path d="M6 14v-3.5h4V14M5.5 7.5h1M9.5 7.5h1"/></g></symbol>
+<symbol id="cluster" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2" width="5" height="5" rx=".8"/><rect x="9" y="2" width="5" height="5" rx=".8"/><rect x="5.5" y="9" width="5" height="5" rx=".8"/></g></symbol>
+<symbol id="node" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="3" width="12" height="10" rx="1.2"/><path d="M2 8h12"/></g><circle cx="4.6" cy="5.5" r=".8" fill="currentColor"/><circle cx="4.6" cy="10.5" r=".8" fill="currentColor"/></symbol>
+<symbol id="qemu" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="12" height="9" rx="1"/><path d="M6 14h4"/></g><path d="M4.5 9 7 6.2l1.7 1.8 2.8-3" fill="none" stroke="currentColor" stroke-width="1.2"/></symbol>
+<symbol id="lxc" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 1.8 13.6 5v6L8 14.2 2.4 11V5z"/><path d="M2.4 5 8 8.2 13.6 5M8 8.2v6"/></g></symbol>
+<symbol id="template" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="12" height="9" rx="1" stroke-dasharray="2.2 1.6"/><path d="M6 14h4M5.5 7h5"/></g></symbol>
+<symbol id="folder" viewBox="0 0 16 16"><path d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3.3l1.5 1.6H13c.7 0 1.2.5 1.2 1.2v6.6c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2z" fill="none" stroke="currentColor" stroke-width="1.4"/></symbol>
+<symbol id="storage" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4"><ellipse cx="8" cy="4" rx="5.4" ry="1.8"/><path d="M2.6 4v8c0 1 2.4 1.8 5.4 1.8s5.4-.8 5.4-1.8V4"/></g></symbol>
+<symbol id="zone" viewBox="0 0 16 16"><path d="M8 1.6 13.6 4.8v6.4L8 14.4 2.4 11.2V4.8z" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="8" r="1.6" fill="currentColor"/></symbol>
+<symbol id="vnet" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 8h12"/><path d="M4.5 5 2 8l2.5 3M11.5 5 14 8l-2.5 3"/></g></symbol>
+<symbol id="address" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 14.2s4.6-4.4 4.6-7.6A4.6 4.6 0 0 0 3.4 6.6c0 3.2 4.6 7.6 4.6 7.6z"/><circle cx="8" cy="6.6" r="1.6"/></g></symbol>
+<symbol id="task" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.6 1.6"/></g></symbol>
+<symbol id="alarm" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 2 14.4 13.4H1.6z"/><path d="M8 6.2v3.6"/></g><circle cx="8" cy="11.6" r=".8" fill="currentColor"/></symbol>
+</svg>

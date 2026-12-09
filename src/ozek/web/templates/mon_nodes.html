@@ -1,0 +1,15 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Узлы"), _("Загрузка CPU, память, заполнение корневой файловой системы и доступность каждого узла.")) }}
+{% include "parts/montabs.html" %}
+{{ m.ranges(rng, "/monitoring/nodes") }}
+{% if not snap %}<div class="msg warn">{{ _("Нет данных мониторинга.") }}</div>{% elif gap %}<div class="msg warn">{{ gap }}</div>{% elif not snap.nodes %}{{ m.empty(_("В снимке мониторинга нет узлов{can_root}", can_root=("." if can_root("view") else _(" вашей области.")))) }}{% else %}
+<div class="card"><table><tr><th>{{ _("Узел") }}</th><th>{{ _("Состояние") }}</th><th>CPU</th><th>{{ _("Память") }}</th><th>{{ _("Корневая ФС") }}</th><th>{{ _("Время работы") }}</th></tr>
+{% for n in snap.nodes %}<tr><td><a href="/monitoring/nodes/{{ n.name|data }}">{{ n.name }}</a></td><td>{{ m.badge(n.status) }}</td><td>{{ m.meter(n.cpu_pct, th.cpu_warn_pct, 98) }}</td>
+<td>{{ m.meter(n.mem_pct, th.mem_warn_pct, 97, _("{mem_pct} · {mem_used} из {mem_total}", mem_pct=(n.mem_pct|pct), mem_used=(n.mem_used|bytes), mem_total=(n.mem_total|bytes))) }}</td><td>{{ m.meter(n.rootfs_pct, th.rootfs_warn_pct, th.rootfs_crit_pct) }}</td><td>{{ n.uptime|dur }}</td></tr>{% endfor %}
+</table></div>
+<div class="grid wide">{% for name, chart in charts.items() %}<div class="card"><h3><a href="/monitoring/nodes/{{ name|data }}">{{ name }}</a></h3>{{ chart }}</div>{% endfor %}</div>
+{% endif %}
+{% endblock %}

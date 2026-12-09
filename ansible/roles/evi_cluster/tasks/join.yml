@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Runs on the N-th node (N >= 1) of every cluster in round N (20-cluster.yml): the node joins the head
+# of its OWN cluster (evi_cluster_head, from the model) over SSH — `pvecm add <head> --use_ssh 1`.
+# Idempotent: a node with a corosync configuration is never joined again, only checked to be a member of
+# the right cluster; the join steps (join_add.yml) are not even loaded then.
+- name: Join | membership of this node
+  ansible.builtin.import_tasks: membership.yml
+
+- name: Join | already a member of its own cluster
+  ansible.builtin.assert:
+    that:
+      - evi_cluster_current == evi_cluster_def.name
+    fail_msg: >-
+      Узел {{ inventory_hostname }} уже состоит в кластере «{{ evi_cluster_current }}», а по seed должен входить в
+      кластер «{{ evi_cluster_def.name }}» (головной узел {{ evi_cluster_head }}). Исправьте seed или выведите узел
+      из кластера вручную.
+    quiet: true
+  when: evi_cluster_clustered | bool
+
+- name: Join | add the node to its cluster
+  ansible.builtin.include_tasks: join_add.yml
+  when: not (evi_cluster_clustered | bool)

@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+- name: "VM | template VMID [{{ guest_spec.name }}]"
+  ansible.builtin.set_fact:
+    guest_tpl_vmid: "{{ tulpar.derived.template_vmid_base + (guest_node_index | int) }}"
+    guest_ci_storage: "{{ guest_storage }}"
+
+- name: "VM | template exists? [{{ guest_spec.name }}]"
+  ansible.builtin.command: "qm config {{ guest_tpl_vmid }}"
+  delegate_to: "{{ guest_node }}"
+  register: guest_tpl_cfg
+  failed_when: false
+  changed_when: false
+
+- name: "VM | build template [{{ guest_spec.name }}]"
+  ansible.builtin.include_tasks: template_vm.yml
+  when: guest_tpl_cfg.rc != 0
+
+- name: "VM | cloud-init user-data snippet [{{ guest_spec.name }}]"
+  ansible.builtin.template:
+    src: cloud-init-user.yaml.j2
+    dest: "/var/lib/vz/snippets/tulpar-{{ guest_spec.vmid }}-user.yaml"
+    mode: "0600"
+  delegate_to: "{{ guest_node }}"
+
+- name: "VM | clone [{{ guest_spec.name }}]"
+  ansible.builtin.command:
+    argv: [qm, clone, "{{ guest_tpl_vmid }}", "{{ guest_spec.vmid | string }}", --name, "{{ guest_spec.name }}",
+           --full, "1", --storage, "{{ guest_storage }}"]
+  delegate_to: "{{ guest_node }}"
+  changed_when: true
+
+- name: "VM | configure [{{ guest_spec.name }}]"
+  ansible.builtin.command:
+    argv: >-
+      {{ ['qm', 'set', guest_spec.vmid | string,
+          '--cores', guest_spec.cores | string, '--memory', guest_spec.memory_mb | string,
+          '--net0', 'virtio,bridge=' ~ guest_spec.bridge ~ ((',tag=' ~ guest_spec.vlan) if guest_spec.vlan else ''),
+          '--ipconfig0', 'ip=' ~ guest_spec.ip ~ '/' ~ guest_spec.prefix ~ ',gw=' ~ guest_spec.gateway,
+          '--nameserver', guest_spec.nameservers | join(' '),
+          '--searchdomain', guest_spec.searchdomain,
+          '--cicustom', 'user=local:snippets/tulpar-' ~ guest_spec.vmid ~ '-user.yaml',
+          '--onboot', '1' if guest_spec.onboot else '0',
+          '--tags', guest_spec.tags | join(';'),
+          '--description', 'Managed by Tulpar (' ~ guest_spec.component ~ '). Do not edit by hand.']
+         + (['--cpu', guest_spec.cpu] if guest_spec.cpu | default('') else [])
+         + (guest_spec.extra_nets | default([]) | tulpar_vm_extra_nets) }}
+  delegate_to: "{{ guest_node }}"
+  changed_when: true
+
+- name: "VM | resize disk [{{ guest_spec.name }}]"
+  ansible.builtin.command: "qm resize {{ guest_spec.vmid }} scsi0 {{ guest_spec.disk_gb }}G"
+  delegate_to: "{{ guest_node }}"
+  register: guest_resize
+  changed_when: guest_resize.rc == 0
+  failed_when: guest_resize.rc != 0 and 'shrinking disks is not supported' not in guest_resize.stderr

@@ -1,0 +1,37 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+<p class="small"><a href="/jobs">{{ _("← Задания") }}</a></p>
+{{ m.header(job.title) }}
+<div class="card">
+  <div class="row"><span data-jobstate class="badge {{ job.status|badge_class|data }}">{{ job.status|badge_text }}</span>
+    <span data-jobphase class="muted">{{ job.phase or "" }}{% if job.detail %} — {{ job.detail }}{% endif %}{% if job.error %} — {{ job.error }}{% endif %}</span>
+    <span class="spacer"></span>
+    {% if job.status in ("running", "queued") %}
+    <form method="post" action="/jobs/{{ job.id|data }}/cancel" data-confirm="{{ _('Отменить задание?') }}" data-jobcancel>{{ m.csrf_field(csrf) }}<button class="danger">{{ _("Отменить") }}</button></form>
+    {% endif %}
+  </div>
+  <progress data-jobprogress max="100" value="{{ (job.progress or 0)|data }}"></progress>
+  <table class="kv small">
+    <tr><th>{{ _("Вид") }}</th><td>{{ kinds.get(job.kind, job.kind) }}</td></tr>
+    <tr><th>{{ _("Создано / начато / завершено") }}</th><td>{{ job.created|ts("%d.%m.%Y %H:%M:%S") }} / {{ job.started|ts("%H:%M:%S") }} / {{ job.finished|ts("%H:%M:%S") }}</td></tr>
+    <tr><th>ID</th><td class="mono">{{ job.id }}</td></tr>
+  </table>
+  <div data-jobdone{% if job.status in ("running", "queued") %} hidden{% endif %}>
+    {% if result.report %}<p>{{ _("Результат:") }} <a href="/acceptance/{{ result.report|data }}">{{ _("протокол {report}", report=result.report) }}</a>{% if result.verdict %} — {{ m.badge(result.verdict) }}{% endif %}</p>{% endif %}
+    {% if result.component %}<p>{{ _("Компонент:") }} <a href="/components/{{ result.component|data }}">{{ result.component }}</a> — {{ m.badge(result.state) }}</p>{% endif %}
+    {% if result.hosts %}
+    <h3>{{ _("Итог по хостам") }}{% if result.runner %} {{ _('<span class="small muted">(исполнитель {runner})</span>', runner=result.runner) }}{% endif %}</h3>
+    <div class="tablewrap"><table class="small">
+      <thead><tr><th>{{ _("Хост") }}</th><th>ok</th><th>{{ _("изменено") }}</th><th>{{ _("недоступен") }}</th><th>{{ _("ошибки") }}</th><th>{{ _("пропущено") }}</th><th>{{ _("восстановлено") }}</th><th>{{ _("проигнорировано") }}</th></tr></thead>
+      <tbody>{% for h, r in result.hosts|dictsort %}<tr{% if r.failed or r.unreachable %} class="degraded"{% endif %}><td class="mono">{{ h }}</td><td>{{ r.ok }}</td><td>{{ r.changed }}</td><td>{{ r.unreachable }}</td><td>{{ r.failed }}</td><td>{{ r.skipped }}</td><td>{{ r.rescued }}</td><td>{{ r.ignored }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% endif %}
+    {% if job.status in ("running", "queued") %}<p><a href="/jobs/{{ job.id|data }}">{{ _("Обновить страницу") }}</a></p>{% endif %}
+  </div>
+</div>
+<h2>{{ _("Журнал") }}</h2>
+{% if log_hidden %}<p class="muted">{{ _("Журнал запуска автоматизации видят пользователи с правом «Конфигурации и CI/CD: запуск».") }}</p>
+{% else %}<div class="log"{% if job.status in ('running', 'queued') %} data-joblog="{{ job.id|data }}" data-offset="{{ offset|data }}"{% endif %}>{{ log }}</div>{% endif %}
+{% endblock %}

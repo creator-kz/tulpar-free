@@ -1,0 +1,46 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Метрики"), _("Все узлы площадки по ключевым показателям, самые нагруженные ВМ, состояние сбора метрик, аномалии и инциденты."), help) }}
+{% include "parts/metrics_tabs.html" %}
+{% for e in errors %}<div class="msg warn">{{ _("Запрос не выполнен: {e}", e=e) }}</div>{% endfor %}
+<div class="tiles">
+  <div class="tile {{ ('ok' if reporting == total else ('warn' if reporting else 'crit'))|data }}"><div class="v">{{ reporting }} / {{ total }}</div><div class="k">{{ _("узлов передают метрики") }}</div></div>
+  {% for name, err in replicas %}<div class="tile {{ ('ok' if err is none else 'crit')|data }}"><div class="v">{{ _("работает") if err is none else _("недоступна") }}</div><div class="k">{{ _("реплика TSDB {name}", name=name) }}</div>{% if err %}<div class="small">{{ err }}</div>{% endif %}</div>{% endfor %}
+  {% if ai %}<a class="tile {{ ('ok' if not ai.incidents_open else 'crit')|data }}" href="/ai"><div class="v">{{ ai.incidents_open }}</div><div class="k">{{ _("открытых инцидентов") }}</div></a>
+  <a class="tile {{ ('ok' if not ai.anomalies_active else 'warn')|data }}" href="/ai"><div class="v">{{ ai.anomalies_active }}</div><div class="k">{{ _("аномалий сейчас") }}</div></a>{% endif %}
+</div>
+{% if scoped %}<p class="small muted">{{ _("Показаны только кластеры и площадки, на которые у вас есть права.") }}</p>{% endif %}
+<div class="card">
+<h2>{{ _("Узлы") }}</h2>
+{% if clusters %}
+<div class="tablewrap"><table>
+<tr><th>{{ _("Узел") }}</th><th>{{ _("Площадка") }}</th>{% if ai %}<th>{{ _("Здоровье") }}</th>{% endif %}{% for c in columns %}<th>{{ c }}</th>{% endfor %}</tr>
+{% for cname, rows in clusters %}
+<tr><th colspan="{{ (columns|length + (3 if ai else 2))|data }}">{{ _("Кластер {cname}", cname=cname) }}</th></tr>
+{% for r in rows %}<tr><td><a href="/metrics/nodes/{{ r.cluster|data }}/{{ r.name|data }}">{{ r.name }}</a></td><td>{{ r.site or "—" }}</td>
+{% if ai %}<td class="hm {{ (r.score_state or 'nodata')|data }}">{{ r.score if r.score is not none else "—" }}</td>{% endif %}
+{% for c in r.cells %}<td class="hm {{ c.state|data }}">{{ c.text }}</td>{% endfor %}</tr>{% endfor %}
+{% endfor %}
+</table></div>
+<p class="small muted">{{ _("Цвет ячейки — порог: жёлтый — внимание, красный — авария; «—» — узел не передаёт этот показатель. «Данные» — сколько времени назад пришла последняя точка.") }}</p>
+{% else %}{{ m.empty(_("Нет узлов в вашей области.")) }}{% endif %}
+{% if extra %}<p class="small">{{ _("В базе есть метрики узлов, которых нет в модели площадки:") }} {% for n in extra %}<span class="pill">{{ n }}</span> {% endfor %}</p>{% endif %}
+</div>
+{% if ai and ai.incidents %}
+<div class="card"><h2>{{ _("Инциденты") }}</h2>
+<table><tr><th>{{ _("Начало") }}</th><th>{{ _("Вероятная причина") }}</th><th>{{ _("Затронуто") }}</th><th>{{ _("Состояние") }}</th></tr>
+{% for i in ai.incidents[:10] %}<tr><td class="nowrap">{{ i.start|ts }}</td><td><a href="/ai/incidents/{{ i.id|data }}">{{ i.title }}</a></td><td>{{ i.affected|length }}</td><td><span class="badge {{ ('crit' if i.open else 'ok')|data }}">{{ _("открыт") if i.open else _("закрыт") }}</span></td></tr>{% endfor %}
+</table></div>
+{% endif %}
+<div class="cols">
+{% for t in tops %}<div class="card"><h3>{{ _("ВМ: {title}", title=t.title|lower) }}</h3>
+{% if t.rows %}<table><tr><th>{{ _("ВМ") }}</th><th>{{ _("Узел") }}</th><th>{{ _("Значение") }}</th></tr>
+{% for r in t.rows %}<tr><td>{% if r.cluster %}<a href="/metrics/guests/{{ r.cluster|data }}/{{ r.vmid|data }}">{{ r.guest or (_("ВМ {vmid}", vmid=r.vmid)) }}</a>{% else %}{{ r.guest or (_("ВМ {vmid}", vmid=r.vmid)) }}{% endif %}</td><td>{{ r.node or "" }}</td><td class="mono">{{ r.value }}</td></tr>{% endfor %}
+</table>{% else %}{{ m.empty(_("Нет данных.")) }}{% endif %}</div>{% endfor %}
+<div class="card"><h3>{{ _("Сбор метрик") }}</h3><table class="kv">
+{% for p in pipeline %}<tr><th>{{ p.title }}</th><td class="mono">{{ p.value }}</td></tr>{% endfor %}
+</table></div>
+</div>
+{% endblock %}

@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+- name: Net | inspect current configuration
+  pve_netinfo: {}
+  register: evi_base_net
+
+- name: Net | compute desired layout
+  ansible.builtin.set_fact:
+    evi_base_net_bond: "{{ node.interfaces.bond | default(none) }}"
+    evi_base_net_uplink: "{{ node.interfaces.uplink | default((evi_base_net.vmbr0_ports | reject('equalto', 'bond0') | list + [''])[0]) }}"
+    evi_base_net_known: "{{ ['lo', 'vmbr0', 'bond0'] + (evi_base_net.physical | map(attribute='name') | list) }}"
+    evi_base_net_vlan_ifaces: >-
+      {{ ([{'vlan': tulpar.network.ceph_public.vlan, 'ip': node.ceph_public_ip,
+            'prefix': tulpar.network.ceph_public.cidr.split('/')[1], 'mtu': tulpar.network.management.mtu}]
+          if tulpar.components.ceph.enabled and tulpar.network.ceph_public.dedicated and tulpar.network.ceph_public.vlan else [])
+         + ([{'vlan': tulpar.network.ceph_cluster.vlan, 'ip': node.ceph_cluster_ip,
+              'prefix': tulpar.network.ceph_cluster.cidr.split('/')[1], 'mtu': tulpar.network.management.mtu}]
+            if tulpar.components.ceph.enabled and tulpar.network.ceph_cluster.dedicated and tulpar.network.ceph_cluster.vlan
+               and tulpar.network.ceph_cluster.vlan != tulpar.network.ceph_public.vlan else []) }}
+
+- name: Net | unmanaged interfaces present?
+  ansible.builtin.set_fact:
+    evi_base_net_foreign: >-
+      {{ evi_base_net.parsed.interfaces.keys() | reject('in', evi_base_net_known)
+         | reject('match', '^vmbr0\.[0-9]+$') | list }}
+
+- name: Net | skip when the node has custom interfaces we do not manage
+  ansible.builtin.debug:
+    msg: >-
+      Узел {{ inventory_hostname }}: найдены интерфейсы {{ evi_base_net_foreign }}, которыми Tulpar не управляет —
+      сетевая конфигурация не изменяется (добавьте VLAN-aware и VLAN-интерфейсы вручную)
+  when: evi_base_net_foreign | length > 0 or evi_base_net_uplink == ''
+
+- name: Net | render and apply
+  when: evi_base_net_foreign | length == 0 and evi_base_net_uplink != ''
+  block:
+    - name: Net | render candidate
+      ansible.builtin.template:
+        src: interfaces.j2
+        dest: /etc/network/interfaces.tulpar-new
+        mode: "0644"
+      register: evi_base_net_new
+
+    - name: Net | compare with current
+      ansible.builtin.command: cmp -s /etc/network/interfaces /etc/network/interfaces.tulpar-new
+      register: evi_base_net_cmp
+      changed_when: false
+      failed_when: evi_base_net_cmp.rc > 1
+
+    - name: Net | apply with automatic rollback
+      when: evi_base_net_cmp.rc == 1
+      vars:
+        evi_base_net_local: "{{ (ansible_connection | default('ssh')) == 'local' }}"
+      block:
+        - name: Net | validate candidate (ifupdown2 dry run)
+          ansible.builtin.command: ifup -a --no-act -i /etc/network/interfaces.tulpar-new
+          changed_when: false
+
+        - name: Net | backup current configuration
+          ansible.builtin.copy:
+            src: /etc/network/interfaces
+            dest: /etc/network/interfaces.tulpar-bak
+            remote_src: true
+            mode: "0644"
+
+        # The rollback window must cover every task from arming to confirming. On a slow or busy node a
+        # single Ansible task can take tens of seconds, so the timer is armed together with installing the
+        # candidate and the confirmation tells "applied" from "rolled back" explicitly.
+        - name: Net | arm rollback timer and install candidate
+          ansible.builtin.shell: |
+            set -e
+            systemctl stop tulpar-net-rollback.timer tulpar-net-rollback.service 2>/dev/null || true
+            systemctl reset-failed tulpar-net-rollback.timer tulpar-net-rollback.service 2>/dev/null || true
+            rm -f /run/tulpar-net-rollback.done
+            systemd-run --quiet --unit=tulpar-net-rollback --on-active={{ evi_base_rollback_seconds | int }} \
+              --timer-property=AccuracySec=1s /bin/sh -c 'touch /run/tulpar-net-rollback.done;
+              cp /etc/network/interfaces.tulpar-bak /etc/network/interfaces && ifreload -a'
+            cp /etc/network/interfaces.tulpar-new /etc/network/interfaces
+          changed_when: true
+
+        - name: Net | reload network (async, survives a short SSH drop)
+          ansible.builtin.command: ifreload -a
+          async: 90
+          poll: 0
+          changed_when: true
+          when: not (evi_base_net_local | bool)
+
+        - name: Net | wait until the node is reachable again
+          ansible.builtin.wait_for_connection:
+            delay: 5
+            timeout: "{{ evi_base_rollback_seconds | int - 20 }}"
+          when: not (evi_base_net_local | bool)
+
+        # Runs on the node. The controller reconfigures itself over a local connection, so there the reload
+        # happens in this same step. The rollback is disarmed only when the management address, the default
+        # route and the gateway (ARP) are in place; otherwise the previous configuration is restored at once.
+        # The pipes only feed `grep -q` on short command output; pipefail would turn grep's early exit
+        # (SIGPIPE in the writer) into a false failure, so it is deliberately not set here.
+        - name: Net | confirm (disarm rollback)  # noqa: risky-shell-pipe
+          ansible.builtin.shell: |
+            {% if evi_base_net_local | bool %}
+            ifreload -a || true
+            {% endif %}
+            gw='{{ tulpar.network.management.gateway }}'
+            addr='{{ node.ip }}'
+            done_flag=/run/tulpar-net-rollback.done
+            # an asynchronous reload may still be running: let it finish
+            for _ in $(seq 1 45); do pgrep -x ifreload >/dev/null || break; sleep 2; done
+            healthy=no
+            for _ in $(seq 1 15); do
+              [ -e "$done_flag" ] && break
+              if ip -4 -o addr show | grep -qF " $addr/" && ip -4 route show default | grep -qF "via $gw "; then
+                ip neigh flush to "$gw" 2>/dev/null || true
+                ping -c1 -W2 "$gw" >/dev/null 2>&1 || true
+                if ip neigh show to "$gw" | grep -qE 'REACHABLE|STALE|DELAY|PROBE|PERMANENT'; then
+                  healthy=yes
+                  break
+                fi
+              fi
+              sleep 2
+            done
+            systemctl stop tulpar-net-rollback.timer 2>/dev/null || true
+            # the timer may have fired meanwhile: let the rollback finish
+            for _ in $(seq 1 60); do systemctl is-active --quiet tulpar-net-rollback.service || break; sleep 2; done
+            if [ -e "$done_flag" ]; then
+              echo rolled-back
+            elif [ "$healthy" = yes ]; then
+              echo disarmed
+            else
+              cp /etc/network/interfaces.tulpar-bak /etc/network/interfaces
+              ifreload -a || true
+              echo rolled-back
+            fi
+          register: evi_base_net_confirm
+          changed_when: evi_base_net_confirm.stdout == 'disarmed'
+
+        - name: Net | stop when the configuration was rolled back
+          ansible.builtin.fail:
+            msg: >-
+              Узел {{ inventory_hostname }}: новая сетевая конфигурация не подтверждена и откатилась к прежней
+              (копия: /etc/network/interfaces.tulpar-bak). Причины: после применения нет адреса управления,
+              маршрута по умолчанию или ответа шлюза {{ tulpar.network.management.gateway }}, либо контроллер не
+              получил связь с узлом за {{ evi_base_rollback_seconds }} с. Проверьте кабели, VLAN и параметры
+              network/interfaces в seed; если узел просто медленный, увеличьте evi_base_rollback_seconds.
+          when: evi_base_net_confirm.stdout == 'rolled-back'

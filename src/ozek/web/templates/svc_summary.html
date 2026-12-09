@@ -1,0 +1,35 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Сводка"), _("Сервисная консоль: то, что делают редко, — резервная копия конфигурации, диагностика, обслуживание контроллера, ПСИ и обновления. Повседневная работа — в консоли управления.")) }}
+<div class="card">
+  <h2>{{ _("Контроллер") }}</h2>
+  <div class="tablewrap"><table>
+    <tr><th>{{ _("Выпуск") }}</th><td>Tulpar VE {{ version }}</td></tr>
+    <tr><th>{{ _("Имя") }}</th><td>{{ info.hostname|data }}</td></tr>
+    <tr><th>{{ _("Работает") }}</th><td>{{ info.uptime_s|dur if info.uptime_s is not none else "—" }}</td></tr>
+    <tr><th>{{ _("Нагрузка") }}</th><td>{% if info.load %}{{ num(info.load[0], 2) }} · {{ num(info.load[1], 2) }} · {{ num(info.load[2], 2) }}{% else %}—{% endif %}</td></tr>
+    <tr><th>{{ _("Память") }}</th><td>{% if info.mem %}{{ _("занято {used} из {total}", used=info.mem.used|bytes, total=info.mem.total|bytes) }}{% else %}—{% endif %}</td></tr>
+    {% for d in info.disks %}<tr><th>{{ d.title }}</th><td>{{ m.meter(d.pct) }} <span class="small muted">{{ _("{used} из {total}", used=d.used|bytes, total=d.total|bytes) }} · {{ d.path|data }}</span></td></tr>{% endfor %}
+    <tr><th>{{ _("Время") }}</th><td>{% if info.time_synced is none %}<span class="badge muted">{{ _("не прочитано") }}</span>{% elif info.time_synced %}<span class="badge ok">{{ _("синхронизировано") }}</span>{% else %}<span class="badge warn">{{ _("не синхронизировано") }}</span> <a href="/maintenance">{{ _("Синхронизировать") }}</a>{% endif %}</td></tr>
+    <tr><th>{{ _("Сертификат консолей") }}</th><td>{% if cert %}<span class="badge {{ ('crit' if cert.days < 7 else ('warn' if cert.days < 30 else 'ok'))|data }}">{{ _("до {date}", date=cert.until) }}</span> <span class="small muted">{{ ngettext("осталось {n} день", "осталось {n} дня", "осталось {n} дней", cert.days) }}</span>{% else %}<span class="badge muted">{{ _("не прочитан") }}</span>{% endif %}</td></tr>
+  </table></div>
+</div>
+<div class="card">
+  <h2>{{ _("Службы") }}</h2>
+  <div class="tablewrap"><table>
+    <tr><th>{{ _("Служба") }}</th><th>{{ _("Состояние") }}</th><th>{{ _("С какого времени") }}</th></tr>
+    {% for u in units %}<tr><td>{{ u.title }} <span class="small muted mono">{{ (u.shown or u.unit)|data }}</span></td>
+      <td><span class="badge {{ ({'active': 'ok', 'failed': 'crit', 'activating': 'run', 'reloading': 'run'}.get(u.state, 'muted'))|data }}">{{ {"active": _("работает"), "inactive": _("остановлена"), "failed": _("сбой"), "activating": _("запускается"), "deactivating": _("останавливается"), "absent": _("не установлена"), "unknown": _("не прочитано")}.get(u.state, u.state) }}</span></td>
+      <td class="small muted">{{ u.since|data or "—" }}</td></tr>{% endfor %}
+  </table></div>
+  <p><a class="button" href="/maintenance">{{ _("Обслуживание") }}</a></p>
+</div>
+<div class="card">
+  <h2>{{ _("Резервная копия конфигурации") }}</h2>
+  {% if backup %}<p>{{ _("Последняя: {name} — {time}, {size}", name=backup.name|data, time=backup.time|ts, size=backup.size|bytes) }} {% if backup.encrypted %}<span class="badge ok">{{ _("с секретами, зашифрована") }}</span>{% else %}<span class="badge muted">{{ _("без секретов") }}</span>{% endif %}</p>
+  {% else %}<p><span class="badge warn">{{ _("ещё не создавалась") }}</span></p>{% endif %}
+  <p><a class="button primary" href="/backup">{{ _("Резервная копия") }}</a> <a class="button" href="/diagnostics">{{ _("Диагностика") }}</a></p>
+</div>
+{% endblock %}

@@ -1,0 +1,33 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{# «Лицензирование» → «Ключи» (docs/STAGE21.md §5): a key's text is never shown back — only what it says #}
+{% set manage = can_root("licence.manage") %}
+{% set STATE = {"действует": "ok", "ещё не начался": "muted", "истёк": "crit", "отозвана": "crit"} %}
+{% set TYPE = {"production": _("продуктивная"), "test": _("тестовая"), "demo": _("демо")} %}
+{% block content %}
+{% include "parts/licence_head.html" %}
+
+<div class="card"><h2>{{ _("Ключи") }}</h2>
+{% if st.licences %}<div class="tablewrap"><table><tr><th>{{ _("Ключ") }}</th><th>{{ _("Вид") }}</th><th>{{ _("Заказчик") }}</th><th>{{ _("Сокетов") }}</th><th>{{ _("С") }}</th><th>{{ _("По") }}</th><th>{{ _("Выдан") }}</th><th>{{ _("Состояние") }}</th>{% if manage %}<th></th>{% endif %}</tr>
+{% for l in st.licences %}<tr><td><code>{{ l.id }}</code></td><td>{% if l.type in ("demo", "test") %}<span class="badge mark-{{ l.type|data }}">{{ TYPE[l.type] }}</span>{% else %}{{ TYPE.get(l.type, l.type) }}{% endif %}</td><td>{{ l.customer }}</td><td>{{ l.sockets }}</td><td class="nowrap">{{ l.not_before }}</td><td class="nowrap">{{ l.not_after }}</td><td class="nowrap">{{ l.issued }}</td>
+<td><span class="badge {{ (STATE.get(l.state, 'muted'))|data }}">{{ l.state }}</span>{% if l.revoked %}<div class="small muted">{{ _("отзыв с {revoked}: {reason}", revoked=l.revoked, reason=reasons.get(l.revoked_reason, l.revoked_reason)) }}</div>{% endif %}</td>
+{% if manage %}<td><form method="post" action="/licence/{{ l.id|data }}/delete" class="inline" data-confirm="{{ _('Удалить ключ {id}?', id=l.id) }}">{{ m.csrf_field(csrf) }}<button class="link danger">{{ _("Удалить") }}</button></form></td>{% endif %}</tr>{% endfor %}
+</table></div>{% else %}{{ m.empty(_("Ключей нет.")) }}{% endif %}
+{% if st.refused %}<div class="msg err"><strong>{{ _("Не приняты:") }}</strong><ul>{% for r in st.refused %}<li>{{ r.reason }}{% if r.added %} <span class="small muted">{{ _("(загружен {added}", added=r.added|ts) }}{% if r.by %}, {{ r.by }}{% endif %})</span>{% endif %}{% if manage and r.id %} <form method="post" action="/licence/{{ r.id|data }}/delete" class="inline" data-confirm="{{ _('Удалить непринятый ключ?') }}">{{ m.csrf_field(csrf) }}<button class="link danger">{{ _("Удалить") }}</button></form>{% endif %}</li>{% endfor %}</ul></div>{% endif %}
+<p class="small muted">{{ _("Несколько ключей складываются, у каждого свой срок. Ключ, срок которого кончился, можно удалить: площадка его больше не считает.") }}</p>
+</div>
+
+{% if manage %}
+<div class="card" id="upload"><h2>{{ _("Загрузить ключ") }}</h2>
+{# the token in the form's body: the console takes it from the address only for «…/upload» (a large upload is
+   streamed, its body not read by the check) — a key is small (the programme of 1.17.0: 403 from the page) #}
+<form method="post" action="/licence" enctype="multipart/form-data" class="formgrid">{{ m.csrf_field(csrf) }}
+<label>{{ _("Текст ключа") }}<textarea name="text" rows="8" spellcheck="false" autocomplete="off" placeholder="-----BEGIN TULPAR LICENSE-----"></textarea></label>
+<label>{{ _("или файл ключа") }}<input type="file" name="file" accept=".lic,.txt,text/plain"></label>
+<div><button class="primary">{{ _("Загрузить") }}</button></div>
+</form>
+<p class="small muted">{{ _("Ключ выдаёт поставщик для идентификатора этой площадки: {site}.", site=st.site) }}</p>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,18 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{# «Лицензирование» → «Активы» (docs/STAGE21.md §5): the nodes whose sockets the licences count, by cluster #}
+{% block content %}
+{% include "parts/licence_head.html" %}
+
+<div class="card"><h2>{{ _("Активы") }}</h2>
+<p>{{ _("Установлено сокетов: {used}, по лицензиям: {licensed}.", used=st.sockets_used, licensed=st.sockets_licensed) }} <span class="badge {{ mode[0]|data }}">{{ mode[1] }}</span></p>
+<p class="small muted">{{ _("Лицензии — общий пул сокетов площадки: ключ не привязан к узлу. Сокеты узлов служба мониторинга читает из EVI раз в час; узел, сокеты которого ещё не прочитаны, считается как самый большой из прочитанных (если не прочитан ни один — за один).") }}</p>
+{% if groups %}{% for g in groups %}
+<h3>{% if g.cluster == "—" %}{{ _("Узлы вне модели площадки") }}{% else %}{{ _("Кластер {cluster}", cluster=g.cluster) }}{% endif %} <span class="muted small">{{ _("сокетов: {n}", n=g.sockets) }}</span></h3>
+<div class="tablewrap"><table class="lic-assets"><tr><th>{{ _("Узел") }}</th><th>{{ _("Сокетов") }}</th></tr>
+{% for node, n, read in g.nodes %}<tr><td>{% if g.cluster != "—" %}<a href="/hardware/{{ node|data }}">{{ node }}</a>{% else %}{{ node }}{% endif %}</td><td><div class="lic-sk">{{ draw.node_sockets(n, not read) }}{% if read %}<span>{{ n }}</span>{% else %}<span class="muted">{{ _("ещё не прочитано, считается {n}", n=n) }}</span>{% endif %}</div></td></tr>{% endfor %}
+</table></div>
+{% endfor %}{% else %}{{ m.empty(_("Сокеты узлов ещё не прочитаны: служба мониторинга читает их из EVI раз в час.")) }}{% endif %}
+</div>
+{% endblock %}

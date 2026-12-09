@@ -1,0 +1,139 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# vmauth certificate issued by the site CA: SANs = node name, FQDN and management address — the agents and the
+# console connect by address and verify against the site CA. The key never leaves the node; the CSR is signed on
+# the controller with the CA key fed to openssl on stdin (never on disk) — as for the Samba DC (samba_ad/tls.yml).
+- name: Metrics | TLS SANs of this replica
+  ansible.builtin.set_fact:
+    metrics_tls_sans: >-
+      {{ ['DNS:' ~ inventory_hostname]
+         + (['DNS:' ~ (tulpar.nodes | selectattr('name', 'equalto', inventory_hostname) | first).fqdn]
+            if (tulpar.nodes | selectattr('name', 'equalto', inventory_hostname) | first).fqdn | default('') else [])
+         + ['IP Address:' ~ metrics_node_ip, 'IP Address:127.0.0.1'] }}
+
+- name: Metrics | site CA certificate
+  ansible.builtin.copy:
+    dest: "{{ metrics_etc }}/ca.pem"
+    content: "{{ metrics_site_ca_pem | trim }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  no_log: true   # reads tulpar_secrets (the site CA certificate): every such task hides its arguments
+
+- name: Metrics | vmauth private key (EC P-256)
+  ansible.builtin.command:
+    argv: [openssl, genpkey, -algorithm, EC, -pkeyopt, "ec_paramgen_curve:P-256", -out, "{{ metrics_etc }}/vmauth.key"]
+    creates: "{{ metrics_etc }}/vmauth.key"
+  register: metrics_r_tls_key
+
+- name: Metrics | private key readable by vmauth only
+  ansible.builtin.file:
+    path: "{{ metrics_etc }}/vmauth.key"
+    owner: root
+    group: "{{ metrics_user }}"
+    mode: "0640"
+
+- name: Metrics | current certificate (expiry, names)
+  ansible.builtin.command:
+    argv: [openssl, x509, -in, "{{ metrics_etc }}/vmauth.crt", -noout, -checkend,
+           "{{ (metrics_tls_renew_days | int) * 86400 }}", -ext, subjectAltName]
+  register: metrics_r_tls_cur
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Metrics | current certificate chains to the site CA
+  ansible.builtin.command:
+    argv: [openssl, verify, -CAfile, "{{ metrics_etc }}/ca.pem", "{{ metrics_etc }}/vmauth.crt"]
+  register: metrics_r_tls_verify
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Metrics | certificate renewal needed
+  ansible.builtin.set_fact:
+    metrics_tls_renew: >-
+      {{ metrics_r_tls_key is changed or metrics_r_tls_cur.rc != 0 or metrics_r_tls_verify.rc != 0
+         or (metrics_tls_sans | reject('in', metrics_r_tls_cur.stdout | regex_findall('(?:DNS|IP Address):[^,\s]+'))
+             | list | length > 0) }}
+
+- name: Metrics | issue the vmauth certificate from the site CA
+  when: metrics_tls_renew | bool
+  block:
+    - name: Metrics | certificate signing request
+      ansible.builtin.command:
+        argv: [openssl, req, -new, -key, "{{ metrics_etc }}/vmauth.key", -subj, "/CN={{ inventory_hostname }}",
+               -out, /run/tulpar-metrics-vmauth.csr]
+      changed_when: false
+
+    - name: Metrics | read the CSR
+      ansible.builtin.slurp:
+        src: /run/tulpar-metrics-vmauth.csr
+      register: metrics_r_csr
+
+    - name: Metrics | sign on the controller
+      delegate_to: localhost
+      block:
+        - name: Metrics | scratch directory on the controller
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: tulpar-metrics-tls-
+          register: metrics_r_tmp
+
+        - name: Metrics | CSR, CA certificate and extensions for openssl
+          ansible.builtin.copy:
+            dest: "{{ metrics_r_tmp.path }}/{{ item.name }}"
+            content: "{{ item.content }}"
+            mode: "0600"
+          loop:
+            - name: vmauth.csr
+              content: "{{ metrics_r_csr.content | b64decode }}"
+            - name: ca.crt
+              content: "{{ metrics_site_ca_pem | trim }}\n"
+            - name: ext.cnf
+              content: |
+                basicConstraints = critical, CA:FALSE
+                keyUsage = critical, digitalSignature, keyEncipherment
+                extendedKeyUsage = serverAuth
+                subjectKeyIdentifier = hash
+                authorityKeyIdentifier = keyid, issuer
+                subjectAltName = {{ metrics_tls_sans | map('regex_replace', '^IP Address:', 'IP:') | join(', ') }}
+          loop_control:
+            label: "{{ item.name }}"
+          no_log: true   # reads tulpar_secrets (the site CA certificate)
+
+        - name: Metrics | sign the CSR with the site CA key (stdin)
+          ansible.builtin.command:
+            argv: [openssl, x509, -req, -in, "{{ metrics_r_tmp.path }}/vmauth.csr", -CA, "{{ metrics_r_tmp.path }}/ca.crt",
+                   -CAkey, /dev/stdin, -CAcreateserial, -CAserial, "{{ metrics_r_tmp.path }}/ca.srl",
+                   -days, "{{ metrics_tls_days }}", -sha256, -extfile, "{{ metrics_r_tmp.path }}/ext.cnf",
+                   -out, "{{ metrics_r_tmp.path }}/vmauth.crt"]
+            stdin: "{{ metrics_site_ca_key }}"
+          changed_when: true
+          no_log: true
+
+        - name: Metrics | read the signed certificate
+          ansible.builtin.slurp:
+            src: "{{ metrics_r_tmp.path }}/vmauth.crt"
+          register: metrics_r_signed
+      always:
+        - name: Metrics | remove the scratch directory
+          ansible.builtin.file:
+            path: "{{ metrics_r_tmp.path }}"
+            state: absent
+          when: metrics_r_tmp.path is defined
+
+    - name: Metrics | install the vmauth certificate
+      ansible.builtin.copy:
+        dest: "{{ metrics_etc }}/vmauth.crt"
+        content: "{{ metrics_r_signed.content | b64decode }}"
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Metrics | restart vmauth
+
+    - name: Metrics | remove the CSR
+      ansible.builtin.file:
+        path: /run/tulpar-metrics-vmauth.csr
+        state: absent
+      changed_when: false

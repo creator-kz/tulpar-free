@@ -1,0 +1,278 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% set base = "/guests/" ~ cluster ~ "/" ~ vmid %}
+{% block content %}
+<p class="small"><a href="/guests">{{ _("← ВМ") }}</a></p>
+{{ m.header((_("ВМ ") if kind == "qemu" else _("Контейнер ")) ~ (g.name or vmid), _("Кластер {cluster}, узел {node}{site}.", cluster=cluster, node=node, site=((_(", площадка {site}", site=site)) if site else "")), help, actions="guest:" ~ cluster ~ "/" ~ vmid) }}
+{% for e in errors %}<div class="msg err">{{ e }}</div>{% endfor %}
+<div class="card row">
+  <div>{{ m.vmstate(g.status) }}{% if cur.qmpstatus and cur.qmpstatus != g.status %} <span class="pill">{{ cur.qmpstatus }}</span>{% endif %}{% if g.template %} {{ _('<span class="pill">шаблон</span>') }}{% endif %}{% if g.hastate %} <span class="pill">HA: {{ m.hastate(g.hastate) }}</span>{% endif %}{% if conf.lock or g.lock %} {{ _('<span class="pill">блокировка: {lock}</span>', lock=conf.lock or g.lock) }}{% endif %}</div>
+  <span class="spacer"></span>
+  {% if not g.template %}
+  {% for a in (["start"] if g.status == "stopped" else (["resume", "stop"] if g.status == "paused" else ["shutdown", "reboot"] + (["suspend"] if kind == "qemu" else []) + ["stop"])) %}
+  <form method="post" action="{{ base|data }}/power" class="inline"{% if a in ("stop", "reboot", "shutdown", "suspend") %} data-confirm="{{ power[a][0] }} {{ vmid }}?"{% endif %}>{{ m.csrf_field(csrf) }}<input type="hidden" name="action" value="{{ a|data }}"><input type="hidden" name="back" value="{{ base|data }}?tab={{ tab|data }}"><button{% if a == "stop" %} class="danger"{% elif a == "start" %} class="primary"{% endif %}>{{ power[a][0] }}</button></form>
+  {% endfor %}
+  {% if g.status == "running" and may_console %}<a class="button" href="{{ base|data }}/console" target="_blank" rel="noopener">{{ _("Консоль") }}</a>{% endif %}
+  {% endif %}
+</div>
+{% include "parts/guest_tabs.html" %}
+
+{% if tab == "summary" %}
+<div class="grid fit">
+<div class="card"><h2>{{ _("Состояние") }}</h2><table class="kv">
+  <tr><th>{{ _("Процессор") }}</th><td>{% if g.status == "running" %}{{ m.meter(100 * (cur.cpu or 0)) }}{% endif %} {{ _("{sockets} × {cores} ядер", sockets=conf.sockets or 1, cores=conf.cores or 1) }}{% if conf.cpu %} ({{ conf.cpu }}){% endif %}</td></tr>
+  <tr><th>{{ _("Память") }}</th><td>{% if g.status == "running" %}{{ _("{mem} из", mem=cur.mem|bytes) }} {% endif %}{{ (cur.maxmem or g.maxmem)|bytes }}{% if conf.balloon %}{{ _(", balloon {balloon} МиБ", balloon=conf.balloon) }}{% endif %}</td></tr>
+  <tr><th>{{ _("Время работы") }}</th><td>{{ cur.uptime|dur if cur.uptime else "—" }}</td></tr>
+  <tr><th>{{ _("Диски") }}</th><td>{% for d in disks %}<div class="mono small">{{ d.key }}: {{ d.volume }}{% if d.size %} ({{ d.size }}){% endif %}{% if d.cdrom %} — CD/DVD{% endif %}</div>{% else %}—{% endfor %}</td></tr>
+  <tr><th>{{ _("Сеть") }}</th><td>{% for n in nets %}<div class="mono small">{{ n.key }}: {{ n.model or "" }} {{ n.bridge }}{% if n.tag %} VLAN {{ n.tag }}{% endif %}{% if n.ip %} {{ n.ip }}{% endif %}</div>{% else %}—{% endfor %}</td></tr>
+  {% if cur.agent %}<tr><th>{{ _("Гостевой агент") }}</th><td>{{ _("включён") }}</td></tr>{% endif %}
+  <tr><th>{{ _("Метки") }}</th><td>{% for t in tag_list %}<a class="pill {{ (colors.get(t)|tagclass)|data }}" href="/guests?tag={{ t|urlencode|data }}">{{ t }}</a> {% else %}—{% endfor %}</td></tr>
+  <tr><th>{{ _("Пул ресурсов") }}</th><td>{% if pool %}<a href="/pools/{{ cluster|data }}/{{ pool|replace('/', '~')|data }}">{{ pool }}</a>{% else %}<span class="muted">{{ _("вне пулов") }}</span>{% endif %}
+    {% if may_pool and (pool_opts or pool) %}<details class="inline-details"><summary>{{ _("Переместить") }}</summary><form method="post" action="{{ base|data }}/pool" class="inline-form">{{ m.csrf_field(csrf) }}<select name="pool" aria-label="{{ _('пул') }}">{% if may_outside or not pool %}<option value="">{{ _("вне пулов") }}</option>{% endif %}{% for p in pool_opts %}<option value="{{ p|replace('/', '~')|data }}"{% if p == pool %} selected{% endif %}>{{ p }}</option>{% endfor %}</select><button class="small">{{ _("Переместить") }}</button><span class="small muted">{{ _("Квота пула проверяется до переноса.") }}</span></form></details>{% endif %}</td></tr>
+  <tr><th>{{ _("Папка") }}</th><td>{% if folder_path %}<a href="/guests?folder={{ folder|data }}">{{ folder_path|data }}</a>{% else %}<span class="muted">{{ _("вне папок") }}</span>{% endif %}
+    {% if may_folder and folders %}<details class="inline-details"><summary>{{ _("Переместить") }}</summary><form method="post" action="{{ base|data }}/folder" class="inline-form">{{ m.csrf_field(csrf) }}<select name="folder" aria-label="{{ _('папка') }}"><option value="">{{ _("вне папок") }}</option>{% for f in folders %}<option value="{{ f.id|data }}"{% if f.id == folder %} selected{% endif %}>{{ f.path }}</option>{% endfor %}</select><button class="small">{{ _("Переместить") }}</button></form></details>{% endif %}</td></tr>
+  <tr><th>{{ _("Автозапуск") }}</th><td>{{ _("да") if conf.onboot else _("нет") }}{% if conf.protection %}{{ _(", защита от удаления") }}{% endif %}</td></tr>
+</table>
+{% if conf.description %}<h3>{{ _("Описание") }}</h3><pre class="log">{{ conf.description|data }}</pre>{% endif %}
+</div>
+<div class="card"><h2>{{ _("Последние задачи") }}</h2>
+{% if tasks %}<table class="small"><tbody>{% for t in tasks %}<tr><td class="nowrap">{{ t.starttime|ts }}</td><td><a href="/tasks/{{ cluster|data }}/{{ t.node|data }}/{{ t.upid|urlencode|data }}">{{ t.type|task }}</a></td><td>{{ t.user }}</td><td>{% if not t.endtime %}{{ m.badge("running") }}{% elif t.status == "OK" %}{{ m.badge("succeeded", "OK") }}{% else %}<span class="badge crit">{{ t.status }}</span>{% endif %}</td></tr>{% endfor %}</tbody></table>
+{% else %}{{ m.empty(_("Задач нет.")) }}{% endif %}
+</div>
+</div>
+
+{% elif tab == "hardware" %}
+{% if live and live.running %}
+<div class="card"><h2>{{ _("Изменить на лету — без перезапуска") }}</h2>
+{% if live.kind == "qemu" %}
+<p class="small">{{ _("Процессоры:") }} {% if live.cpu %}{{ _('<span class="badge ok">на лету</span> до {maxcpus} vCPU (сокеты {sockets} × ядра {cores})', maxcpus=live.maxcpus, sockets=live.sockets, cores=live.cores) }}{% else %}<span class="badge muted">{{ _("только с перезапуском") }}</span>{% endif %}
+ {{ _("· память:") }} {% if live.memory_hotplug %}{{ _('<span class="badge ok">на лету</span> от {static} МиБ модулями ({steps} МиБ)', static=live.static, steps=live.steps) }}{% else %}<span class="badge muted">{{ _("только с перезапуском") }}</span>{% endif %}
+ {{ _("· диски: {disk} · сеть: {network}", disk=_("на лету") if live.disk else _("только с перезапуском"), network=_("на лету") if live.network else _("только с перезапуском")) }}</p>
+{% if live.os == "windows" %}<p class="small">{{ _("Windows подключает процессоры и память на лету в выпусках Server 2012 и новее (кроме Essentials), но не отдаёт их обратно: уменьшить память можно минимумом balloon, процессоры — только с перезапуском.") }}</p>{% endif %}
+{% if live.pending %}<p class="small">{{ _('<span class="badge warn">ждут перезапуска</span> <span class="mono">{pending}</span> — эти изменения применятся только при следующем включении ВМ.', pending=live.pending|join(", ")) }}</p>{% endif %}
+<form method="post" action="{{ base|data }}/live" class="inline-form">{{ m.csrf_field(csrf) }}
+  <label class="inline-chk">vCPU <input type="number" name="vcpus" min="1" max="{{ live.maxcpus|data }}" value="{{ live.vcpus|data }}"{% if not live.cpu %} disabled{% endif %}></label>
+  <label class="inline-chk">{{ _("Память, МиБ") }} <input type="number" name="memory" min="{{ live.static|data }}" value="{{ live.memory|data }}"{% if not live.memory_hotplug %} disabled{% endif %}></label>
+  <label class="inline-chk">{{ _("Минимум (balloon), МиБ") }} <input type="number" name="balloon" min="64" value="{{ (live.balloon if live.balloon is not none else live.memory)|data }}"{% if live.balloon == 0 %} disabled{% endif %}></label>
+  <label class="inline-chk">{{ _("Лимит CPU") }} <input type="text" name="cpulimit" inputmode="decimal" size="5" value="{{ (live.cpulimit if live.cpulimit else 0)|data }}"></label>
+  <label class="inline-chk">{{ _("Вес CPU") }} <input type="number" name="cpuunits" min="1" max="10000" value="{{ live.cpuunits|data }}"></label>
+  <button class="primary">{{ _("Применить на лету") }}</button>
+</form>
+<p class="small muted">{{ _("Что нельзя применить на лету, консоль отклоняет с причиной и ничего не оставляет до перезапуска; ВМ она не перезапускает. Лимит CPU 0 — без ограничения, вес по умолчанию 100.") }}</p>
+{% if not live.cpu or not live.memory_hotplug %}
+<form method="post" action="{{ base|data }}/live/prepare" class="inline-form" data-confirm="{{ _('Включить горячее подключение процессоров и памяти? На работающей ВМ это вступит в силу при следующем включении.') }}">{{ m.csrf_field(csrf) }}
+  <label class="inline-chk">{{ _("Максимум vCPU") }} <input type="number" name="max_vcpus" min="{{ live.vcpus|data }}" max="512" value="{{ ([live.maxcpus, live.vcpus * 2]|max)|data }}"></label>
+  <label class="inline-chk"><input type="checkbox" name="memory" value="1" checked> {{ _("и память") }}</label>
+  <button>{{ _("Подготовить к горячему изменению") }}</button>
+</form>
+<p class="small muted">{{ _("Подготовка один раз включает горячее подключение процессоров и памяти и NUMA; на работающей ВМ она вступит в силу при следующем включении (выключить и включить в окно обслуживания). Linux-ВМ нужно правило udev для процессоров (docs/STAGE10.md §3.4).") }}</p>
+{% endif %}
+{% else %}
+<p class="small">{{ _("У контейнера ядра, память, swap, лимит и вес CPU меняются на лету всегда. Сейчас он использует {used_mib} МиБ — память меньше этого с запасом консоль не задаст.", used_mib=live.used_mib) }}</p>
+<form method="post" action="{{ base|data }}/live" class="inline-form">{{ m.csrf_field(csrf) }}
+  <label class="inline-chk">{{ _("Ядра") }} <input type="number" name="cores" min="1" max="8192" value="{{ (live.cores or '')|data }}"></label>
+  <label class="inline-chk">{{ _("Память, МиБ") }} <input type="number" name="memory" min="16" value="{{ live.memory|data }}"></label>
+  <label class="inline-chk">{{ _("Swap, МиБ") }} <input type="number" name="swap" min="0" value="{{ live.swap|data }}"></label>
+  <label class="inline-chk">{{ _("Лимит CPU") }} <input type="text" name="cpulimit" inputmode="decimal" size="5" value="{{ (live.cpulimit if live.cpulimit else 0)|data }}"></label>
+  <label class="inline-chk">{{ _("Вес CPU") }} <input type="number" name="cpuunits" min="1" max="10000" value="{{ live.cpuunits|data }}"></label>
+  <button class="primary">{{ _("Применить на лету") }}</button>
+</form>
+{% endif %}
+</div>
+{% endif %}
+{% if not (live and live.running and live.kind == "lxc") %}
+<div class="card"><h2>{{ _("Процессор и память — с перезапуском") if live and live.running else _("Процессор и память") }}</h2>
+<form method="post" action="{{ base|data }}/config" class="inline-form">{{ m.csrf_field(csrf) }}{{ m.digest_field(conf) }}<input type="hidden" name="section" value="resources"><input type="hidden" name="tab" value="hardware">
+  {% if kind == "qemu" %}<label class="inline-chk">{{ _("Сокеты") }} <input type="number" name="sockets" min="1" max="16" value="{{ (conf.sockets or 1)|data }}"></label>{% endif %}
+  <label class="inline-chk">{{ _("Ядра") }} <input type="number" name="cores" min="1" max="512" value="{{ (conf.cores or 1)|data }}"></label>
+  {% if kind == "qemu" %}<label class="inline-chk">{{ _("Тип") }} <select name="cpu">{% for c in cpu_types %}<option value="{{ c|data }}"{% if (conf.cpu or "kvm64") == c %} selected{% endif %}>{{ c }}</option>{% endfor %}{% if conf.cpu and conf.cpu not in cpu_types %}<option value="{{ conf.cpu|data }}" selected>{{ conf.cpu }}</option>{% endif %}</select></label>{% endif %}
+  {% if not (live and live.running) %}<label class="inline-chk">{{ _("Память, МиБ") }} <input type="number" name="memory" min="16" value="{{ (conf.memory or 512)|data }}"></label>
+  {% if kind == "qemu" %}<label class="inline-chk">{{ _("Минимум (balloon), МиБ") }} <input type="number" name="balloon" min="0" value="{{ (conf.balloon if conf.balloon is not none else '')|data }}"></label>{% else %}<label class="inline-chk">{{ _("Swap, МиБ") }} <input type="number" name="swap" min="0" value="{{ (conf.swap or 0)|data }}"></label>{% endif %}{% endif %}
+  <button class="primary">{{ _("Сохранить") }}</button>
+</form>
+<p class="small muted">{% if live and live.running %}{{ _("Сокеты, ядра и тип процессора работающей ВМ меняются только при следующем её включении — консоль её не перезапускает. Число vCPU и память меняйте выше, на лету.") }}{% else %}{{ _("ВМ выключена: изменения применятся при включении.") }}{% endif %}</p>
+</div>
+{% endif %}
+<div class="card"><h2>{{ _("Диски") }}</h2>
+<div class="tablewrap"><table>
+  <thead><tr><th>{{ _("Разъём") }}</th><th>{{ _("Том") }}</th><th>{{ _("Размер") }}</th><th></th></tr></thead>
+  <tbody>{% for d in disks %}<tr><td class="mono">{{ d.key }}</td><td class="mono small">{{ d.volume }}{% if d.mp %} → {{ d.mp }}{% endif %}{% if d.cdrom %} (CD/DVD){% endif %}</td><td>{{ d.size or "—" }}</td>
+    <td class="nowrap">{% if not d.cdrom and not d.key.startswith(("efidisk", "tpmstate")) %}
+      <form method="post" action="{{ base|data }}/disk" class="inline-form">{{ m.csrf_field(csrf) }}{{ m.digest_field(conf) }}<input type="hidden" name="op" value="resize"><input type="hidden" name="disk" value="{{ d.key|data }}"><label class="inline-chk">{{ _("+ГиБ") }} <input type="number" name="grow" min="1" max="65536" value="10"></label><button class="small">{{ _("Увеличить") }}</button></form>
+      <form method="post" action="{{ base|data }}/disk" class="inline-form" data-confirm="{{ _('Перенести диск {key}?', key=d.key) }}">{{ m.csrf_field(csrf) }}{{ m.digest_field(conf) }}<input type="hidden" name="op" value="move"><input type="hidden" name="disk" value="{{ d.key|data }}"><select name="storage" aria-label="{{ _('хранилище') }}">{% for s in disk_storages if s != d.storage %}<option>{{ s }}</option>{% endfor %}</select><button class="small">{{ _("Перенести") }}</button></form>
+      {% if kind == "qemu" %}<form method="post" action="{{ base|data }}/disk" class="inline" data-confirm="{{ _('Отключить диск {key}? Он останется на хранилище как отключённый (и в квоте пула), пока его не подключат снова или не удалят.', key=d.key) }}">{{ m.csrf_field(csrf) }}{{ m.digest_field(conf) }}<input type="hidden" name="op" value="detach"><input type="hidden" name="disk" value="{{ d.key|data }}"><button class="small danger">{{ _("Отключить", _ctx="disk") }}</button></form>{% endif %}
+    {% endif %}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% if unused %}<h3>{{ _("Отключённые диски") }}</h3>
+<p class="small muted">{{ _("Отключённый диск остаётся на хранилище и считается в квоте диска пула. Подключите его снова или удалите с хранилища.") }}</p>
+<div class="tablewrap"><table>
+  <thead><tr><th>{{ _("Запись") }}</th><th>{{ _("Том") }}</th><th>{{ _("Размер") }}</th><th></th></tr></thead>
+  <tbody>{% for u in unused %}<tr><td class="mono">{{ u.key }}</td><td class="mono small">{{ u.volume }}</td><td>{{ u.size or "—" }}</td>
+    <td class="nowrap">{% if kind == "qemu" %}<form method="post" action="{{ base|data }}/disk" class="inline-form">{{ m.csrf_field(csrf) }}{{ m.digest_field(conf) }}<input type="hidden" name="op" value="attach"><input type="hidden" name="disk" value="{{ u.key|data }}"><select name="bus" aria-label="{{ _('шина') }}"><option value="scsi">SCSI</option><option value="virtio">VirtIO</option><option value="sata">SATA</option></select><button class="small">{{ _("Подключить") }}</button></form>{% endif %}
+      <form method="post" action="{{ base|data }}/disk" class="inline-form">{{ m.csrf_field(csrf) }}{{ m.digest_field(conf) }}<input type="hidden" name="op" value="drop"><input type="hidden" name="disk" value="{{ u.key|data }}"><label class="inline-chk">{{ _("для удаления введите {key}", key=u.key) }} <input type="text" name="confirm" autocomplete="off" required size="8"></label><button class="small danger">{{ _("Удалить с хранилища") }}</button></form></td></tr>{% endfor %}</tbody>
+</table></div>{% endif %}
+<form method="post" action="{{ base|data }}/disk" class="inline-form">{{ m.csrf_field(csrf) }}{{ m.digest_field(conf) }}<input type="hidden" name="op" value="add">
+  {% if kind == "qemu" %}<label class="inline-chk">{{ _("Шина") }} <select name="bus"><option value="scsi">SCSI</option><option value="virtio">VirtIO</option><option value="sata">SATA</option></select></label>{% else %}<label class="inline-chk">{{ _("Точка монтирования") }} <input type="text" name="mp" placeholder="/data" required></label>{% endif %}
+  <label class="inline-chk">{{ _("Хранилище") }} <select name="storage">{% for s in disk_storages %}<option>{{ s }}</option>{% endfor %}</select></label>
+  <label class="inline-chk">{{ _("Размер, ГиБ") }} <input type="number" name="size" min="1" max="65536" value="32"></label>
+  <button>{{ _("Добавить диск") }}</button>
+</form>
+{% if kind == "qemu" %}
+<h3>CD/DVD</h3>
+<form method="post" action="{{ base|data }}/cdrom" class="inline-form">{{ m.csrf_field(csrf) }}{{ m.digest_field(conf) }}
+  <select name="drive" aria-label="{{ _('привод') }}">{% for d in disks if d.cdrom %}<option>{{ d.key }}</option>{% else %}<option>ide2</option>{% endfor %}</select>
+  <select name="iso" aria-label="{{ _('образ') }}"><option value="">{{ _("— извлечь —") }}</option>{% for i in isos %}<option>{{ i }}</option>{% endfor %}</select>
+  <button>{{ _("Применить") }}</button>
+</form>
+{% endif %}
+</div>
+<div class="card"><h2>{{ _("Сетевые адаптеры") }}</h2>
+<div class="tablewrap"><table>
+  <thead><tr><th>{{ _("Адаптер") }}</th><th>{{ _("Модель / MAC") }}</th><th>{{ _("Мост / VNet") }}</th><th>{{ _("VLAN / транк") }}</th>{% if kind == "lxc" %}<th>IP</th>{% endif %}<th>MTU</th><th>{{ _("Скорость, МБ/с") }}</th>{% if kind == "qemu" %}<th>{{ _("Очереди") }}</th>{% endif %}<th>{{ _("Связь") }}</th><th>{{ _("Межсетевой экран") }}</th><th></th></tr></thead>
+  <tbody>{% for n in nets %}<tr><td class="mono">{{ n.key }}{% if n.name %} ({{ n.name }}){% endif %}</td><td class="mono small">{{ n.model or "" }} {{ n.mac or "" }}</td><td class="mono">{{ n.bridge }}</td><td class="small">{{ n.tag or "—" }}{% if n.trunks %}{{ _('<br><span class="mono">транк {trunks}</span>', trunks=n.trunks) }}{% endif %}</td>{% if kind == "lxc" %}<td class="mono small">{{ n.ip or "" }}{% if n.gw %} gw {{ n.gw }}{% endif %}</td>{% endif %}
+    <td>{{ (_("как у моста") if n.mtu == "1" else n.mtu) if n.mtu else "—" }}</td><td>{{ n.rate or _("без ограничения") }}</td>{% if kind == "qemu" %}<td>{{ n.queues or "—" }}</td>{% endif %}
+    <td>{{ m.badge("crit", _("отключена")) if n.link_down else m.badge("ok", _("есть")) }}</td><td>{{ _("да") if n.firewall else _("нет") }}</td>
+    <td class="acts"><details class="inline-details"><summary class="small">{{ _("Изменить") }}</summary>
+      <form method="post" action="{{ base|data }}/net" class="formgrid nic-form">{{ m.csrf_field(csrf) }}{{ m.digest_field(conf) }}<input type="hidden" name="op" value="update"><input type="hidden" name="key" value="{{ n.key|data }}">
+        {% if kind == "qemu" %}<div><label>{{ _("Модель") }}</label><select name="model">{% for mm in ["virtio", "e1000", "e1000e", "vmxnet3"] %}<option{% if n.model == mm %} selected{% endif %}>{{ mm }}</option>{% endfor %}</select></div>{% else %}<div><label>{{ _("IP/префикс") }}</label><input type="text" name="ip" value="{{ (n.ip or 'dhcp')|data }}" class="mono"></div><div><label>{{ _("Шлюз") }}</label><input type="text" name="gw" value="{{ (n.gw or '')|data }}" class="mono"></div>{% endif %}
+        <div><label>{{ _("Мост / VNet") }}</label><select name="bridge">{% for b in bridges %}<option{% if b == n.bridge %} selected{% endif %}>{{ b }}</option>{% endfor %}{% if n.bridge not in bridges %}<option selected>{{ n.bridge }}</option>{% endif %}</select></div>
+        <div><label>VLAN</label><input type="number" name="tag" min="1" max="4094" value="{{ (n.tag or '')|data }}"></div>
+        <div><label>{{ _("Транк VLAN") }}</label><input type="text" name="trunks" value="{{ (n.trunks or '')|data }}" class="mono" placeholder="10;20;100-110"></div>
+        <div><label>MAC</label><input type="text" name="mac" value="{{ (n.mac or '')|data }}" class="mono" placeholder="{{ _('авто') }}"></div>
+        <div><label>{{ _("MTU (1 — как у моста)") }}</label><input type="number" name="mtu" min="1" max="65520" value="{{ (n.mtu or '')|data }}"></div>
+        <div><label>{{ _("Скорость, МБ/с") }}</label><input type="text" name="rate" value="{{ (n.rate or '')|data }}" placeholder="{{ _('без ограничения') }}"></div>
+        {% if kind == "qemu" %}<div><label>{{ _("Очереди (virtio)") }}</label><input type="number" name="queues" min="1" max="64" value="{{ (n.queues or '')|data }}"></div>{% endif %}
+        <div class="checks"><label class="inline-chk"><input type="checkbox" name="firewall" value="1"{% if n.firewall %} checked{% endif %}> {{ _("межсетевой экран") }}</label>
+        <label class="inline-chk"><input type="checkbox" name="link_down" value="1"{% if n.link_down %} checked{% endif %}> {{ _("отключить связь") }}</label></div>
+        <div class="actions"><button class="primary small">{{ _("Сохранить") }}</button></div>
+      </form></details>
+      <form method="post" action="{{ base|data }}/net" class="inline" data-confirm="{{ _('Удалить адаптер {key}?', key=n.key) }}">{{ m.csrf_field(csrf) }}{{ m.digest_field(conf) }}<input type="hidden" name="op" value="delete"><input type="hidden" name="key" value="{{ n.key|data }}"><button class="small danger">{{ _("Удалить") }}</button></form></td></tr>{% endfor %}</tbody>
+</table></div>
+<form method="post" action="{{ base|data }}/net" class="inline-form">{{ m.csrf_field(csrf) }}{{ m.digest_field(conf) }}<input type="hidden" name="op" value="add">
+  {% if kind == "qemu" %}<label class="inline-chk">{{ _("Модель") }} <select name="model"><option>virtio</option><option>e1000</option><option>vmxnet3</option></select></label>{% else %}<label class="inline-chk">{{ _("IP/префикс") }} <input type="text" name="ip" value="dhcp" size="16"></label><label class="inline-chk">{{ _("Шлюз") }} <input type="text" name="gw" size="12"></label>{% endif %}
+  <label class="inline-chk">{{ _("Мост / VNet") }} <select name="bridge">{% for b in bridges %}<option>{{ b }}</option>{% endfor %}</select></label>
+  <label class="inline-chk">VLAN <input type="number" name="tag" min="1" max="4094" size="5"></label>
+  <label class="inline-chk"><input type="checkbox" name="firewall" value="1" checked> {{ _("межсетевой экран") }}</label>
+  <details class="inline-details"><summary class="small">{{ _("Дополнительно") }}</summary>
+    <label class="inline-chk">MAC <input type="text" name="mac" class="mono" size="17" placeholder="{{ _('авто') }}"></label>
+    <label class="inline-chk">MTU <input type="number" name="mtu" min="1" max="65520" size="6"></label>
+    <label class="inline-chk">{{ _("Скорость, МБ/с") }} <input type="text" name="rate" size="6"></label>
+    {% if kind == "qemu" %}<label class="inline-chk">{{ _("Очереди") }} <input type="number" name="queues" min="1" max="64" size="4"></label>{% endif %}
+    <label class="inline-chk">{{ _("Транк VLAN") }} <input type="text" name="trunks" class="mono" size="12" placeholder="10;20"></label>
+  </details>
+  <button>{{ _("Добавить адаптер") }}</button>
+</form>
+</div>
+
+{% elif tab == "options" %}
+<div class="card"><h2>{{ _("Параметры") }}</h2>
+<form method="post" action="{{ base|data }}/config" class="formgrid">{{ m.csrf_field(csrf) }}{{ m.digest_field(conf) }}<input type="hidden" name="section" value="options"><input type="hidden" name="tab" value="options">
+  <div class="field"><label for="o_name">{{ _("Имя") if kind == "qemu" else _("Имя хоста") }}</label><input id="o_name" type="text" name="name" value="{{ (conf.name or conf.hostname or '')|data }}" spellcheck="false"></div>
+  <div class="field"><label for="o_tags">{{ _("Метки") }}</label><input id="o_tags" type="text" name="tags" value="{{ tag_list|join(' ')|data }}" placeholder="prod db"></div>
+  {% if kind == "qemu" %}<div class="field"><label for="o_os">{{ _("Тип ОС") }}</label><select id="o_os" name="ostype">{% for v, t in [("l26", "Linux"), ("win11", "Windows 11/2022/2025"), ("win10", "Windows 10/2016/2019"), ("other", _("другая"))] %}<option value="{{ v|data }}"{% if conf.ostype == v %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>{% endif %}
+  <div class="field"><label>{{ _("Флаги") }}</label>
+    <label class="inline-chk"><input type="checkbox" name="onboot" value="1"{% if conf.onboot %} checked{% endif %}> {{ _("запускать при старте узла") }}</label>
+    <label class="inline-chk"><input type="checkbox" name="protection" value="1"{% if conf.protection %} checked{% endif %}> {{ _("защита от удаления") }}</label>
+    {% if kind == "qemu" %}<label class="inline-chk"><input type="checkbox" name="agent" value="1"{% if conf.agent and "1" in (conf.agent|string)[:9] %} checked{% endif %}> {{ _("гостевой агент QEMU") }}</label>{% endif %}</div>
+  <div class="field"><label for="o_desc">{{ _("Описание") }}</label><textarea id="o_desc" name="description" rows="4">{{ (conf.description or "")|data }}</textarea></div>
+  <div class="actions"><button class="primary">{{ _("Сохранить") }}</button></div>
+</form></div>
+
+{% elif tab == "perms" %}
+<div class="card"><h2>{{ _("Права на эту ВМ") }}</h2>
+<p class="small">{{ _("Роли, которые действуют на ВМ: назначенные на всю платформу, на её площадку, кластер, пул (и пулы выше), узел, папку (и папки выше), метки и на саму ВМ. Назначаются в разделе «Безопасность».") }}</p>
+{% if not can("security.manage") %}<p class="small">{{ _("Здесь только ваши назначения: все назначения видят администраторы безопасности.") }}</p>{% endif %}
+{% if perms %}<div class="tablewrap"><table>
+  <tr><th>{{ _("Кому") }}</th><th>{{ _("Роль") }}</th><th>{{ _("Где назначена") }}</th></tr>
+  {% for p in perms %}<tr><td class="mono small">{{ p.subject|data }}</td><td>{{ p.role_title }}</td><td>{{ p.where }}</td></tr>{% endfor %}
+</table></div>{% else %}{{ m.empty(_("Назначений, которые действуют на эту ВМ, нет.")) }}{% endif %}
+<p class="small muted">{{ _("Учётная запись root@pam всегда имеет роль «Администратор» на всю платформу.") }}{% if legacy_admins %} {{ _("Администраторы EVI (права Sys.Modify и VM.Allocate на «/») — тоже.") }}{% endif %}</p>
+{% if can("security.manage") %}<p><a class="button" href="/security">{{ _("Безопасность") }}</a></p>{% endif %}
+</div>
+
+{% elif tab == "snapshots" %}
+<div class="card"><h2>{{ _("Снимки") }}</h2>
+{% if snapshots %}<div class="tablewrap"><table>
+  <thead><tr><th>{{ _("Имя") }}</th><th>{{ _("Создан") }}</th><th>{{ _("Описание") }}</th><th>{{ _("С памятью") }}</th><th></th></tr></thead>
+  <tbody>{% for s in snapshots %}<tr><td class="mono">{{ s.name }}{% if s.parent %}<div class="small muted">{{ _("после {parent}", parent=s.parent) }}</div>{% endif %}</td><td class="nowrap">{{ s.snaptime|ts }}</td><td class="small">{{ (s.description or "")|data }}</td><td>{{ _("да") if s.vmstate else _("нет") }}</td>
+    <td class="nowrap">
+      <form method="post" action="{{ base|data }}/snapshot" class="inline-form">{{ m.csrf_field(csrf) }}<input type="hidden" name="op" value="rollback"><input type="hidden" name="name" value="{{ s.name|data }}"><input type="text" name="confirm" placeholder="{{ _('введите {name}', name=s.name) }}" size="12" data-match="{{ s.name|data }}" data-match-target="rb-{{ loop.index|data }}" autocomplete="off">{% if kind == "qemu" %}<label class="inline-chk"><input type="checkbox" name="start" value="1"> {{ _("запустить") }}</label>{% endif %}<button class="small danger" id="rb-{{ loop.index|data }}">{{ _("Откатить") }}</button></form>
+      <form method="post" action="{{ base|data }}/snapshot" class="inline" data-confirm="{{ _('Удалить снимок {name}?', name=s.name) }}">{{ m.csrf_field(csrf) }}<input type="hidden" name="op" value="delete"><input type="hidden" name="name" value="{{ s.name|data }}"><button class="small">{{ _("Удалить") }}</button></form></td></tr>{% endfor %}</tbody>
+</table></div>
+{% else %}{{ m.empty(_("Снимков нет.")) }}{% endif %}
+<form method="post" action="{{ base|data }}/snapshot" class="inline-form">{{ m.csrf_field(csrf) }}<input type="hidden" name="op" value="create">
+  <label class="inline-chk">{{ _("Имя") }} <input type="text" name="name" pattern="[A-Za-z][A-Za-z0-9_\-]{1,39}" required placeholder="before_update"></label>
+  <label class="inline-chk">{{ _("Описание") }} <input type="text" name="description" size="30"></label>
+  {% if kind == "qemu" and g.status == "running" %}<label class="inline-chk"><input type="checkbox" name="vmstate" value="1"> {{ _("с памятью") }}</label>{% endif %}
+  <button class="primary">{{ _("Создать снимок") }}</button>
+</form></div>
+
+{% elif tab == "backup" %}
+<div class="card"><h2>{{ _("Создать копию сейчас") }}</h2>
+{% if backup_storages %}
+<form method="post" action="{{ base|data }}/backup" class="inline-form">{{ m.csrf_field(csrf) }}
+  <label class="inline-chk">{{ _("Хранилище") }} <select name="storage">{% for s in backup_storages %}<option>{{ s }}</option>{% endfor %}</select></label>
+  <label class="inline-chk">{{ _("Режим") }} <select name="mode"><option value="snapshot">{{ _("снимок (без остановки)") }}</option><option value="suspend">{{ _("с приостановкой") }}</option><option value="stop">{{ _("с остановкой") }}</option></select></label>
+  <label class="inline-chk">{{ _("Заметка") }} <input type="text" name="notes" size="30" placeholder="{{ _('перед обновлением') }}"></label>
+  <button class="primary">{{ _("Создать копию") }}</button>
+</form>
+{% else %}{{ m.empty(_("На узле нет хранилища резервных копий (содержимое «backup»).")) }}{% endif %}
+</div>
+<div class="card"><h2>{{ _("Копии этой ВМ") }}</h2>
+{% if backups %}<div class="tablewrap"><table>
+  <thead><tr><th>{{ _("Время") }}</th><th>{{ _("Том") }}</th><th>{{ _("Размер") }}</th><th>{{ _("Заметки") }}</th><th>{{ _("Восстановить") }}</th></tr></thead>
+  <tbody>{% for b in backups %}<tr><td class="nowrap">{{ b.ctime|ts }}</td><td class="small">{{ b.volid|volume }}{% if b.protected %} {{ _('<span class="pill">защищена</span>') }}{% endif %}</td><td>{{ b.size|bytes }}</td><td class="small">{{ (b.notes or "")|data }}</td>
+    <td><form method="post" action="{{ base|data }}/restore" class="inline-form">{{ m.csrf_field(csrf) }}<input type="hidden" name="volid" value="{{ b.volid|data }}">
+      <select name="target" aria-label="{{ _('куда') }}"><option value="new">{{ _("в новую ВМ") }}</option><option value="same">{{ _("поверх {name}", name=g.name or vmid) }}</option></select>
+      <select name="storage" aria-label="{{ _('хранилище дисков') }}"><option value="">{{ _("хранилище как в копии") }}</option>{% for s in disk_storages %}<option>{{ s }}</option>{% endfor %}</select>
+      <select name="pool" aria-label="{{ _('пул новой ВМ') }}"><option value="">{{ _("пул как у {name} ({pool})", name=(g.name or vmid), pool=pool) if pool else _("вне пулов") }}</option>{% if pool and may_outside %}<option value="-">{{ _("вне пулов") }}</option>{% endif %}{% for p in pool_opts if p != pool %}<option value="{{ p|replace('/', '~')|data }}">{{ _("пул {p}", p=p) }}</option>{% endfor %}</select>
+      <input type="text" name="confirm" placeholder="{{ _('имя ВМ для «поверх»') }}" size="14" autocomplete="off">
+      <label class="inline-chk"><input type="checkbox" name="start" value="1"> {{ _("запустить") }}</label>
+      <button class="small">{{ _("Восстановить") }}</button></form></td></tr>{% endfor %}</tbody>
+</table></div>
+{% else %}{{ m.empty(_("Копий этой ВМ нет.")) }}{% endif %}
+</div>
+
+{% elif tab == "clone" %}
+<div class="card"><h2>{{ _("Клонирование") }}</h2>
+<form method="post" action="{{ base|data }}/clone" class="formgrid">{{ m.csrf_field(csrf) }}
+  <div class="field"><label for="c_name">{{ _("Имя") }}</label><input id="c_name" type="text" name="name" required value="{{ ((g.name or 'clone') ~ '-clone')|data }}" spellcheck="false"></div>
+  <div class="field"><label for="c_node">{{ _("Узел") }}</label><select id="c_node" name="target">{% for n in targets %}<option{% if n == node %} selected{% endif %}>{{ n }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="c_st">{{ _("Хранилище (полный клон)") }}</label><select id="c_st" name="storage"><option value="">{{ _("как у исходного") }}</option>{% for s in disk_storages %}<option>{{ s }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="c_pool">{{ _("Пул ресурсов") }}</label><select id="c_pool" name="pool"><option value="">{{ _("как у исходного ({pool})", pool=pool) if pool else _("вне пулов") }}</option>{% if pool and may_outside %}<option value="-">{{ _("вне пулов") }}</option>{% endif %}{% for p in pool_opts if p != pool %}<option value="{{ p|replace('/', '~')|data }}">{{ p }}</option>{% endfor %}</select><div class="hint">{{ _("Квота пула проверяется до клонирования.") }}</div></div>
+  <div class="field"><label>{{ _("Режим") }}</label><label class="inline-chk"><input type="checkbox" name="full" value="1" checked{% if not g.template %} disabled{% endif %}> {{ _("полный клон") }}{% if not g.template %} {{ _("(связанный — только из шаблона)") }}{% endif %}</label></div>
+  <div class="actions"><button class="primary">{{ _("Клонировать") }}</button></div>
+</form></div>
+
+{% elif tab == "migrate" %}
+<div class="card"><h2>{{ _("Перенос на другой узел") }}</h2>
+<p class="small">{% if g.status == "running" %}{{ _("Живая миграция без остановки ВМ.") if kind == "qemu" else _("Контейнер будет перезапущен на новом узле.") }}{% else %}{{ _("Перенос остановленной ВМ.") }}{% endif %}{% if g.hastate %} {{ _("ВМ — HA-ресурс: перенос выполнит HA-менеджер.") }}{% endif %}{% if has_page("availability") %} {{ _("Перенос между площадками с учётом групп доступности — на странице") }} <a href="/topology/{{ cluster|data }}/guests/{{ vmid|data }}">{{ _("«Площадки и кластеры»") }}</a>.{% endif %}</p>
+<form method="post" action="{{ base|data }}/migrate" class="inline-form" data-confirm="{{ _('Перенести {vmid}?', vmid=vmid) }}">{{ m.csrf_field(csrf) }}
+  <label class="inline-chk">{{ _("Узел") }} <select name="target">{% for n in targets if n != node %}<option>{{ n }}</option>{% endfor %}</select></label>
+  {% if kind == "qemu" %}<label class="inline-chk"><input type="checkbox" name="local_disks" value="1"> {{ _("с копированием локальных дисков") }}</label>{% endif %}
+  <button class="primary">{{ _("Перенести") }}</button>
+</form></div>
+
+{% elif tab == "tasks" %}
+<div class="card"><h2>{{ _("Задачи ВМ") }}</h2>
+{% if tasks %}<div class="tablewrap"><table>
+  <thead><tr><th>{{ _("Начало") }}</th><th>{{ _("Окончание") }}</th><th>{{ _("Задача") }}</th><th>{{ _("Пользователь") }}</th><th>{{ _("Результат") }}</th></tr></thead>
+  <tbody>{% for t in tasks %}<tr><td class="nowrap">{{ t.starttime|ts }}</td><td class="nowrap">{{ t.endtime|ts if t.endtime else "—" }}</td><td><a href="/tasks/{{ cluster|data }}/{{ t.node|data }}/{{ t.upid|urlencode|data }}">{{ t.type|task }}</a></td><td>{{ t.user }}</td><td>{% if not t.endtime %}{{ m.badge("running") }}{% elif t.status == "OK" %}{{ m.badge("succeeded", "OK") }}{% else %}<span class="badge crit">{{ t.status }}</span>{% endif %}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% else %}{{ m.empty(_("Задач нет.")) }}{% endif %}
+</div>
+
+{% elif tab == "danger" %}
+{% if not g.template %}
+<div class="card"><h2>{{ _("Преобразовать в шаблон") }}</h2>
+<p class="small">{{ _("Шаблон нельзя запустить; из него создаются связанные и полные клоны. Обратного преобразования нет.") }}</p>
+<form method="post" action="{{ base|data }}/template" class="inline-form">{{ m.csrf_field(csrf) }}<input type="text" name="confirm" placeholder="{{ _('введите {vmid}', vmid=vmid) }}" data-match="{{ vmid|data }}" data-match-target="tpl-btn" autocomplete="off"><button id="tpl-btn" class="danger">{{ _("Преобразовать") }}</button></form>
+</div>
+{% endif %}
+<div class="card"><h2>{{ _("Удалить ВМ") }}</h2>
+<p class="small">{{ _("Удаляются ВМ, её диски, HA-ресурс, задания резервного копирования и репликации, в которых она указана. Резервные копии сохраняются. ВМ должна быть остановлена") }}{% if conf.protection %}{{ _("; включена защита от удаления — снимите её в «Параметрах»") }}{% endif %}.</p>
+<form method="post" action="{{ base|data }}/delete" class="inline-form">{{ m.csrf_field(csrf) }}<input type="text" name="confirm" placeholder="{{ _('введите {name}', name=g.name or vmid) }}" data-match="{{ (g.name or vmid)|data }}" data-match-target="del-btn" autocomplete="off"><button id="del-btn" class="danger">{{ _("Удалить навсегда") }}</button></form>
+</div>
+{% endif %}
+{% endblock %}

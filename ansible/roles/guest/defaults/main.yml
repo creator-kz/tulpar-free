@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# guest role: create LXC containers / VMs from tulpar guest specs (see docs/CONTRACTS.md)
+guest_list: []
+guest_ssh_pubkey_file: /etc/tulpar/ssh/id_ed25519.pub
+guest_lxc_template_name: "debian-13-standard_13.6-1_{{ tulpar.site.arch }}.tar.zst"
+# the audit of 1.18.0 (SUP-13): a dated build of Debian's cloud image with its SHA-512 pinned, not «latest» checked by
+# the sum file of the same server (taken on 18.11.2026, laboratory job 067); the name carries the build, so a new pin
+# never reuses an image cached under the old one
+guest_cloud_image_build: "20261116-2664"
+guest_cloud_image_sha512:
+  amd64: 37cb32b320820417eb04b335afcf489bfb4cecce4a957190d09cb2bffbe02b56a1cadd62d78c6ead92aa7839d5ea65e4260f994bbb4b54490df59fdf11ee1d97
+  arm64: ecbb14df864d2f8842539733c10d7251c58294f86b85a487b23b2c959a9b75f003df6b289deb20e1aee03ef65de2b1429818689e1fbc4b727d579c61b247fee9
+guest_cloud_image_name: "debian-13-genericcloud-{{ tulpar.site.arch }}-{{ guest_cloud_image_build }}.qcow2"
+guest_cloud_image_url: "https://cloud.debian.org/images/cloud/trixie/{{ guest_cloud_image_build }}/{{ guest_cloud_image_name }}"
+guest_cloud_image_dir: /var/lib/vz/template/cache
+guest_offline_repo: /usr/share/tulpar/repo
+guest_wait_ssh_timeout: 600
+guest_start_timeout: 300

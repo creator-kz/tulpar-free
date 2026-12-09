@@ -1,0 +1,33 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Пулы ресурсов"), _("Пулы гостей с квотой (vCPU, память, диск, число гостей), приоритетом процессора и правами команды на свой пул. Квота проверяется до отправки изменения в EVI."), help) }}
+{% if busy %}<div class="msg info">{{ _("Выполняется:") }} <a href="/jobs/{{ busy.id|data }}">{{ busy.title }}</a>{{ _(". Создать, изменить и удалить пул можно после её завершения.") }}</div>{% endif %}
+{% for c in clusters %}
+<div class="card">
+  <div class="actions">
+    <h2>{% if multi %}{{ _("Кластер {name}", name=c.name) }}{% else %}{{ _("Пулы") }}{% endif %}</h2>
+    {% if c.parents %}<span class="spacer"></span><a class="button primary" href="/pools/new?cluster={{ c.name|urlencode|data }}">{{ _("Создать пул") }}</a>{% endif %}
+  </div>
+  {% if c.error %}<div class="msg err">{{ c.error }}</div>{% endif %}
+  {% if c.can_allocate == false %}<div class="msg warn">{{ _("У служебного токена консоли нет права Pool.Allocate (площадка развёрнута до 1.14.0): создавать и менять пулы в EVI нельзя. «Компоненты» → «Кластер EVI» → «Применить повторно» — роль обновится.") }}</div>{% endif %}
+  {% for e in c.errors or [] %}<div class="msg warn">{{ e }}</div>{% endfor %}
+  {% if c.rows %}
+  <div class="tablewrap"><table class="ptree">
+    <thead><tr><th>{{ _("Пул") }}</th><th>{{ _("Гостей") }}</th>{% for k in ["vCPU", _("Память"), _("Диск"), _("Гостей по квоте")] %}<th>{{ k }}</th>{% endfor %}<th>{{ _("Приоритет") }}</th><th>{{ _("Описание") }}</th></tr></thead>
+    <tbody>{% for r in c.rows %}
+    <tr>
+      <td class="d{{ r.depth|data }} nowrap"><a href="{{ r.url|data }}">{{ r.leaf }}</a>{% if not r.managed %} <span class="pill" title="{{ _('создан в EVI вручную: без квоты') }}">{{ _("внешний") }}</span>{% elif not r.in_evi %} <span class="pill" title="{{ _('будет создан в EVI службой учёта') }}">{{ _("не создан в EVI") }}</span>{% endif %}</td>
+      <td>{{ r.own }}{% if r.guests != r.own %} {{ _('<span class="muted small">(всего {guests})</span>', guests=r.guests) }}{% endif %}</td>
+      {% for x in r.res %}<td class="small">{% if x.quota %}{{ m.meter(x.pct if x.pct <= 100 else 100, warn=80, crit=90, label=_("{used} из {quota}", used=x.used, quota=x.quota)) }}{% if x.state == "crit" %} {{ _('<span class="badge crit">больше квоты</span>') }}{% endif %}{% else %}{{ x.used }}{% endif %}</td>{% endfor %}
+      <td>{{ r.priority }}</td>
+      <td class="small">{{ r.title }}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}{{ m.empty(_("Пулов пока нет.{parents}", parents=(_(" Создайте пул: например, «prod» с квотой для продуктивных систем и «test» с низким приоритетом.") if c.parents else ""))) }}{% endif %}
+</div>
+{% else %}
+<div class="card">{{ m.empty(_("Нет кластеров с пулами, которые вам видны.")) }}</div>
+{% endfor %}
+{% endblock %}

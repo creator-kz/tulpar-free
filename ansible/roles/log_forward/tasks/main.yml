@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+- name: Log forwarding | sinks of security.yaml (on the controller)
+  ansible.builtin.set_fact:
+    log_forward_sinks: >-
+      {{ lookup('ansible.builtin.file', log_forward_security_yaml, errors='ignore') | default('', true)
+         | from_yaml | tulpar_node_sinks }}
+  run_once: true
+  delegate_to: localhost
+
+- name: Log forwarding | packages (rsyslog, TLS driver)
+  ansible.builtin.apt:
+    name: "{{ ['rsyslog'] + (['rsyslog-gnutls'] if (log_forward_sinks | selectattr('protocol', 'equalto', 'tls')
+              | list) else []) }}"
+    state: present
+    install_recommends: false
+  when: log_forward_sinks | length > 0
+  notify: Log forwarding | restart journald   # ForwardToSyslog=yes of the rsyslog package
+
+- name: Log forwarding | CA directory
+  ansible.builtin.file:
+    path: "{{ log_forward_ca_dir }}"
+    state: directory
+    mode: "0755"
+  when: log_forward_sinks | length > 0
+
+- name: Log forwarding | CA of each TLS sink
+  ansible.builtin.copy:
+    dest: "{{ log_forward_ca_dir }}/{{ item.name }}.pem"
+    content: "{{ (tulpar_secrets.ca_cert_pem if item.ca == 'site'
+                  else (item.ca if item.ca.startswith('-----BEGIN')
+                        else lookup('ansible.builtin.file', item.ca))) | trim }}\n"
+    mode: "0644"
+  loop: "{{ log_forward_sinks | selectattr('protocol', 'equalto', 'tls') | selectattr('ca', 'defined')
+            | rejectattr('ca', 'equalto', 'system') | list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: true   # reads tulpar_secrets (the site CA certificate): every such task hides its arguments
+  notify: Log forwarding | restart rsyslog
+
+- name: Log forwarding | rsyslog configuration
+  ansible.builtin.template:
+    src: forward.conf.j2
+    dest: "{{ log_forward_conf }}"
+    mode: "0644"
+    validate: rsyslogd -N1 -f %s
+  when: log_forward_sinks | length > 0
+  notify: Log forwarding | restart rsyslog
+
+- name: "Log forwarding | no sinks: configuration removed"
+  ansible.builtin.file:
+    path: "{{ log_forward_conf }}"
+    state: absent
+  when: log_forward_sinks | length == 0
+  notify: Log forwarding | restart rsyslog
+
+- name: Log forwarding | rsyslog enabled and running
+  ansible.builtin.systemd:
+    name: rsyslog
+    enabled: true
+    state: started
+  when: log_forward_sinks | length > 0

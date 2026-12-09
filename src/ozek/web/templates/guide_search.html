@@ -1,0 +1,10 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Поиск по руководству")) }}
+{% include "guide_form.html" %}
+{% if q %}{% if hits %}<ol class="card guide-hits">{% for h in hits %}<li><a href="/help/guide/{{ h.slug|data }}#{{ h.anchor|data }}">{{ h.title|data }}</a><div class="small">{{ h.snippet }}</div></li>{% endfor %}</ol>
+{% else %}<p class="muted">{{ _("Ничего не найдено. Попробуйте другие слова.") }}</p>{% endif %}{% endif %}
+<p class="small"><a href="/help/guide">{{ _("Содержание") }}</a></p>
+{% endblock %}

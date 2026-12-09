@@ -1,0 +1,46 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Все метрики"), _("Каждая метрика базы: поиск по имени, метки, произвольный запрос MetricsQL — график, таблица, CSV."), help) }}
+{% include "parts/metrics_tabs.html" %}
+{% if scoped %}<p class="small muted">{{ _("Запросы выполняются только по рядам ваших кластеров и площадок.") }}</p>{% endif %}
+<form method="get" action="/metrics/explore" class="card">
+<label for="q">{{ _("Запрос MetricsQL") }}</label>
+<textarea id="q" name="q" rows="3" spellcheck="false" placeholder="{{ _('например: sum by (node) (rate(node_network_receive_bytes_total[5m]))') }}">{{ q|data }}</textarea>
+<div class="row">
+<label class="inline-chk">{{ _("Период") }} <select name="range">{% for r, t in [("1h", _("1 час")), ("6h", _("6 часов")), ("24h", _("24 часа")), ("7d", _("7 дней")), ("30d", _("30 дней"))] %}<option value="{{ r|data }}"{% if r == rng %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></label>
+<label class="inline-chk">{{ _("Шаг") }} <select name="step">{% for s in steps %}<option value="{{ s|data }}"{% if s == p.step %} selected{% endif %}>{{ s or _("авто") }}</option>{% endfor %}</select></label>
+{% if p.metric %}<input type="hidden" name="metric" value="{{ p.metric|data }}">{% endif %}
+<button class="primary">{{ _("Выполнить") }}</button>
+{% if q %}<a class="button" href="/metrics/explore.csv?q={{ q|urlencode|data }}&amp;range={{ rng|data }}&amp;step={{ p.step|data }}">{{ _("Скачать CSV") }}</a>{% endif %}
+</div>
+</form>
+{% if q %}
+<div class="card"><h2>{{ _("Результат") }}</h2>
+{% if result.error %}<div class="msg err">{{ result.error }}</div>
+{% elif result.svg %}{{ result.svg }}<p class="small muted">{{ _("Рядов: {total}", total=result.total) }}{% if result.total > result.shown %}{{ _("; на графике {shown} с наибольшими значениями", shown=result.shown) }}{% endif %}{{ _(". Шаг {step_s} с.", step_s=step_s) }}</p>
+{% else %}{{ m.empty(_("Запрос не вернул данных за выбранный период.")) }}{% endif %}
+{% if result.rows %}<div class="tablewrap"><table><tr><th>{{ _("Ряд") }}</th><th>{{ _("Последнее") }}</th><th>{{ _("Мин.") }}</th><th>{{ _("Макс.") }}</th></tr>
+{% for r in result.rows %}<tr><td class="ev">{{ r.name }}</td><td class="mono">{{ r.last }}</td><td class="mono">{{ r.min }}</td><td class="mono">{{ r.max }}</td></tr>{% endfor %}
+</table></div>{% if result.total > result.rows|length %}<p class="small muted">{{ _("В таблице первые {rows} рядов из {total}.", rows=result.rows|length, total=result.total) }}</p>{% endif %}{% endif %}
+</div>
+{% endif %}
+<div class="cols">
+<div class="card"><h2>{{ _("Метрики") }}</h2>
+<form method="get" action="/metrics/explore" class="row inline-form"><input type="text" name="search" value="{{ p.search|data }}" placeholder="{{ _('часть имени, например disk') }}" aria-label="{{ _('Поиск метрики') }}"><button>{{ _("Найти") }}</button></form>
+{% if names_err %}<div class="msg warn">{{ names_err }}</div>{% endif %}
+<p class="small muted">{% if p.search %}{{ _("Найдено: {names}", names=names|length) }}{% else %}{{ _("50 метрик с наибольшим числом рядов") }}{% endif %}{{ _("; в скобках — число рядов.") }}</p>
+<div class="explore-names"><table>
+{% for n, c in names %}<tr><td class="mono"><a href="/metrics/explore?metric={{ n|urlencode|data }}&amp;range={{ rng|data }}{% if p.search %}&amp;search={{ p.search|urlencode|data }}{% endif %}">{{ n }}</a></td><td class="mono small">{{ c }}</td></tr>{% endfor %}
+</table></div>
+</div>
+<div class="card"><h2>{{ _("Метки", _ctx="label") }}{% if p.metric %} {{ _("метрики {metric}", metric=p.metric) }}{% endif %}</h2>
+{% if not p.metric %}{{ m.empty(_("Выберите метрику слева.")) }}
+{% elif not labels %}{{ m.empty(_("У метрики нет рядов за выбранный период.")) }}
+{% else %}<p class="small muted">{{ _("Рядов: {nseries}", nseries=nseries) }}{% if nseries >= 2000 %} {{ _("(показаны первые 2000)") }}{% endif %}{{ _(". Значение метки добавляет фильтр к запросу.") }}</p>
+<table>{% for l in labels %}<tr><th class="mono">{{ l.name }} <span class="small muted">({{ l.count }})</span></th><td class="labelvals">{% for v, vq in l.vals %}<a class="mono small" href="/metrics/explore?metric={{ p.metric|urlencode|data }}&amp;range={{ rng|data }}&amp;q={{ vq|urlencode|data }}">{{ v }}</a>{% endfor %}{% if l.more %}<span class="small muted">{{ _("… ещё {more}", more=l.more) }}</span>{% endif %}</td></tr>{% endfor %}</table>
+{% endif %}
+</div>
+</div>
+{% endblock %}

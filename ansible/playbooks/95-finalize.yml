@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Optional hardening after a successful deployment (`tulpar finalize`).
+- name: Finalize | lock down SSH on all nodes
+  hosts: evi_nodes
+  gather_facts: false
+  tags: [finalize]
+  handlers:
+    - name: Finalize | reload sshd
+      ansible.builtin.systemd:
+        name: ssh
+        state: reloaded
+  tasks:
+    - name: Finalize | root login with keys only
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/90-tulpar.conf
+        mode: "0644"
+        content: |
+          # Managed by Tulpar (finalize)
+          PermitRootLogin prohibit-password
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+      notify: Finalize | reload sshd
+
+    - name: Finalize | apply the SSH settings before touching keys
+      ansible.builtin.meta: flush_handlers
+
+    # SUP-06 (the audit of 1.18.0): a controller installed from a seed ISO works with the installation's key itself
+    # (tulpar-deploy@, its private part on the ISO) — removed from the nodes, it took the node reports and the
+    # updates with it. Such a controller gets a key of its own first, trusted by every node, and works with it.
+    - name: Finalize | the key the controller works with
+      ansible.builtin.slurp:
+        src: /etc/tulpar/ssh/id_ed25519.pub
+      register: finalize_ctl_pub
+      when: inventory_hostname == tulpar.controller and tulpar_finalize_remove_deploy_key | default(true)
+
+    - name: Finalize | a key of its own for a controller that works with the installation's
+      ansible.builtin.command:
+        argv: [ssh-keygen, -q, -t, ed25519, -N, "", -C, "tulpar-controller@{{ inventory_hostname }}",
+               -f, /etc/tulpar/ssh/id_ed25519.new]
+        creates: /etc/tulpar/ssh/id_ed25519.new
+      when:
+        - inventory_hostname == tulpar.controller
+        - finalize_ctl_pub is not skipped
+        - (finalize_ctl_pub.content | b64decode) is search('tulpar-deploy@')
+
+    - name: Finalize | the controller's new key
+      ansible.builtin.slurp:
+        src: /etc/tulpar/ssh/id_ed25519.new.pub
+      register: finalize_new_pub
+      when:
+        - inventory_hostname == tulpar.controller
+        - finalize_ctl_pub is not skipped
+        - (finalize_ctl_pub.content | b64decode) is search('tulpar-deploy@')
+
+    - name: Finalize | every node trusts the controller's new key before the installation's goes
+      ansible.builtin.lineinfile:
+        path: /root/.ssh/authorized_keys
+        line: "{{ hostvars[tulpar.controller].finalize_new_pub.content | b64decode | trim }}"
+        create: true
+        mode: "0600"
+      when: hostvars[tulpar.controller].finalize_new_pub.content is defined
+
+    # before the installation's key goes: a new connection to a node takes the new key from here
+    - name: Finalize | the controller works with its own key from now on
+      ansible.builtin.shell: |
+        set -e
+        mv -f /etc/tulpar/ssh/id_ed25519.new.pub /etc/tulpar/ssh/id_ed25519.pub
+        mv -f /etc/tulpar/ssh/id_ed25519.new /etc/tulpar/ssh/id_ed25519
+      changed_when: true
+      when:
+        - inventory_hostname == tulpar.controller
+        - finalize_new_pub.content is defined
+
+    - name: Finalize | remove the installation deploy key (cluster keeps its own trust)
+      ansible.builtin.lineinfile:
+        path: /root/.ssh/authorized_keys
+        regexp: 'tulpar-deploy@'
+        state: absent
+      when: tulpar_finalize_remove_deploy_key | default(true)
+
+    - name: Finalize | private deploy key only on the controller
+      ansible.builtin.file:
+        path: /etc/tulpar/ssh/id_ed25519
+        state: absent
+      when: inventory_hostname != tulpar.controller

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Role entry point, kept for direct use (`roles: [evi_cluster]` on evi_nodes with serial: 1 as before
+# stage 1: inventory order puts every cluster's head before its other nodes). 20-cluster.yml includes the
+# task files directly: facts → create (heads, in parallel) → join (rounds: one node per cluster at a time)
+# → token and QDevice (heads).
+- name: Cluster | this node in the model
+  ansible.builtin.include_tasks: facts.yml
+
+- name: Cluster | create on the head
+  ansible.builtin.include_tasks: create.yml
+  when: evi_cluster_pos | int == 0
+
+- name: Cluster | join the head of the own cluster
+  ansible.builtin.include_tasks: join.yml
+  when: evi_cluster_pos | int > 0

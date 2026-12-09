@@ -1,0 +1,30 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Журнал аудита"), _("Кто, когда и что сделал с компонентами площадки: включение, отключение, удаление, повторное применение, развёртывание, а также группы доступности и правила HA, перенос ВМ между площадками, режим обслуживания узлов. Журнал только дополняется (/var/lib/tulpar/audit.log).")) }}
+<div class="tabs"><a href="/journal" class="active" aria-current="page">{{ _("Действия с компонентами") }}</a>{% if can("audit.read") %}<a href="/audit">{{ _("Все события") }}</a>{% endif %}</div>
+<form method="get" class="card">
+  <div class="formgrid">
+    <div class="field"><label for="u">{{ _("Пользователь") }}</label><input id="u" type="text" name="user" value="{{ q.user|data }}" placeholder="{{ _('например, root@pam') }}"></div>
+    <div class="field"><label for="c">{{ _("Компонент") }}</label><select id="c" name="component"><option value="">{{ _("все") }}</option>{% for k, v in components.items() %}<option value="{{ k|data }}"{% if q.component == k %} selected{% endif %}>{{ v.title }}</option>{% endfor %}<option value="availability"{% if q.component == "availability" %} selected{% endif %}>{{ _("Группы доступности") }}</option></select></div>
+    <div class="field"><label for="a">{{ _("Действие") }}</label><select id="a" name="action"><option value="">{{ _("все") }}</option>{% for a, t in [("enable", _("включение")), ("disable", _("отключение")), ("reapply", _("повторное применение")), ("deploy", _("развёртывание")), ("ag-", _("изменение групп доступности")), ("ha-", _("правила и ресурсы HA")), ("vm-migrate", _("перенос ВМ")), ("node-maintenance", _("обслуживание узла"))] %}<option value="{{ a|data }}"{% if q.action == a %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="r">{{ _("Результат") }}</label><select id="r" name="result"><option value="">{{ _("любой") }}</option><option value="ok"{% if q.result == "ok" %} selected{% endif %}>{{ _("успешно") }}</option><option value="failed"{% if q.result == "failed" %} selected{% endif %}>{{ _("ошибка") }}</option></select></div>
+    <div class="field"><label for="s">{{ _("С даты") }}</label><input id="s" type="date" name="since" value="{{ q.since|data }}"></div>
+    <div class="field"><label for="t">{{ _("По дату") }}</label><input id="t" type="date" name="until" value="{{ q.until|data }}"></div>
+  </div>
+  <div class="actions"><button class="primary">{{ _("Показать") }}</button>{{ _('<a class="button" href="/journal">Сбросить</a>') }}
+    <a class="button" href="/journal.csv?user={{ q.user|urlencode|data }}&amp;component={{ q.component|urlencode|data }}&amp;action={{ q.action|urlencode|data }}&amp;result={{ q.result|urlencode|data }}&amp;since={{ q.since|urlencode|data }}&amp;until={{ q.until|urlencode|data }}">{{ _("Выгрузить CSV") }}</a></div>
+</form>
+<div class="card">
+<p class="small muted">{{ _("Найдено записей: {total}", total=total) }}{% if total > 500 %} {{ _("(показаны последние 500; полный список — в CSV)") }}{% endif %}.</p>
+{% if rows %}
+<table><tr><th>{{ _("Время") }}</th><th>{{ _("Пользователь") }}</th><th>{{ _("Действие") }}</th><th>{{ _("Компонент") }}</th><th>{{ _("Результат") }}</th><th>{{ _("Задание") }}</th></tr>
+{% for a in rows %}<tr><td class="nowrap">{{ a.time|ts("%d.%m.%Y %H:%M:%S") }}</td><td>{{ a.user }}</td><td>{{ a.action }}{% if a.mode %} ({{ a.mode }}){% endif %}{% if a.detail %}<div class="small muted">{{ a.detail }}</div>{% endif %}</td>
+<td>{% if a.component in components %}<a href="/components/{{ a.component|data }}">{{ components[a.component].title }}</a>{% elif a.component == "availability" %}<a href="/availability">{{ _("Группы доступности") }}</a>{% else %}{{ a.component }}{% endif %}</td>
+<td>{% if a.result %}{{ m.badge("succeeded" if a.result == "ok" else "failed") }}{% if a.error %} <span class="small">{{ a.error }}</span>{% endif %}{% else %}—{% endif %}</td>
+<td>{% if a.job %}<a class="mono small" href="/jobs/{{ a.job|data }}">{{ a.job }}</a>{% else %}—{% endif %}</td></tr>{% endfor %}
+</table>
+{% else %}{{ m.empty(_("Записей не найдено.")) }}{% endif %}
+</div>
+{% endblock %}

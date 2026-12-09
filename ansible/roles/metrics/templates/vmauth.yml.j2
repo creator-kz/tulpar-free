@@ -1,0 +1,16 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+# Tulpar: accounts of the metrics platform (role «metrics», do not edit)
+users:
+  # agents of the nodes: write only
+  - username: tulpar-agent
+    password: {{ metrics_agent_password | to_json }}
+    url_map:
+      - src_paths: ["/api/v1/write"]
+        url_prefix: "http://127.0.0.1:{{ metrics_tsdb_port }}"
+  # the console (Ozek): read only (1.18.0: «tomahawk», its name before 1.17.0, is gone — docs/STAGE17.md §2)
+  - username: ozek
+    password: {{ metrics_reader_password | to_json }}
+    url_map:
+      - src_paths: ["/api/v1/query", "/api/v1/query_range", "/api/v1/series", "/api/v1/labels",
+                    "/api/v1/label/[^/]+/values", "/api/v1/status/tsdb", "/health"]
+        url_prefix: "http://127.0.0.1:{{ metrics_tsdb_port }}"

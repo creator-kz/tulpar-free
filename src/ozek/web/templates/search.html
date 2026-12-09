@@ -1,0 +1,27 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% block content %}
+<div class="pagehead"><h1>{{ _("Поиск") }}</h1></div>
+<form method="get" action="/search" class="card row" role="search">
+  <input type="search" name="q" value="{{ q|data }}" minlength="2" maxlength="100" aria-label="{{ _('Поиск по объектам') }}" placeholder="{{ _('Имя, VMID, IP, MAC или метка') }}">
+  <button>{{ _("Найти") }}</button>
+</form>
+{% if q and q|length < 2 %}<p class="muted">{{ _("Введите хотя бы два знака.") }}</p>
+{% elif q %}
+<div class="card">
+{% if results %}
+<table class="search-results">
+  <thead><tr><th>{{ _("Объект") }}</th><th>{{ _("Вид") }}</th><th>{{ _("Подробности") }}</th></tr></thead>
+  <tbody>
+  {% for r in results %}
+  <tr><td><svg class="ico" aria-hidden="true"><use href="/ui/icons.svg#{{ r.kind|data }}"></use></svg> {% if r.url %}<a href="{{ r.url|data }}">{{ r.label|data }}</a>{% else %}{{ r.label|data }}{% endif %}</td>
+      <td>{{ {"node": _("узел"), "qemu": _("ВМ"), "lxc": _("контейнер"), "template": _("шаблон"), "storage": _("хранилище"), "address": _("закреплённый адрес")}.get(r.kind, r.kind) }}</td>
+      <td class="mono small">{{ r.hint|data }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if results|length >= 50 %}<p class="muted small">{{ _("Показаны первые 50 — уточните запрос.") }}</p>{% endif %}
+{% else %}<p class="muted">{{ _("Ничего не найдено.") }}</p>{% endif %}
+</div>
+{% endif %}
+{% endblock %}

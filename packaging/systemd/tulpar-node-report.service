@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: BUSL-1.1
+[Unit]
+Description=Tulpar node report: hardware, SAN and tuning state into the cluster file system
+Documentation=file:///usr/share/doc/tulpar/ru/SAN.md
+After=pve-cluster.service multipathd.service iscsid.service
+# No Condition*= here: a skipped start leaves no activation time and the timer (OnUnitActiveSec) would stop re-arming.
+# `tulpar node-report` itself does nothing until the node has its final name (/var/lib/tulpar/.identity-done).
+
+[Service]
+Type=oneshot
+# a timer run is not an action of a person: not journaled
+Environment=TULPAR_CLI_AUDIT=0
+# --if-changed: unchanged reports younger than 10 minutes are not rewritten (pmxcfs replicates every write)
+ExecStart=/usr/bin/tulpar node-report --if-changed
+TimeoutStartSec=5min
+Nice=10
+IOSchedulingClass=idle
+UMask=0022
+# read-only probing (sysfs, multipathd, iscsiadm, nvme, lsblk, lspci, ethtool); writes only the report files
+NoNewPrivileges=yes
+PrivateTmp=yes

@@ -1,0 +1,12 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Функция коммерческой редакции"), None) }}
+<div class="card">
+{% set said = gate|t %}{# the function's name in the person's language, its first letter a capital (no lowercasing: «DRS») #}
+<p class="lead">{{ _("«{gate}» — функция коммерческой редакции Tulpar.", gate=said[:1]|upper ~ said[1:]) }}</p>
+<p>{{ why }}</p>
+<p><a href="/licence">{{ _("Лицензия площадки") }}</a>{% if st.site %} {{ _("· идентификатор площадки <code>{site}</code>", site=st.site) }}{% endif %}</p>
+</div>
+{% endblock %}

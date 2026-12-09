@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Read-only hardware checks of every Proxmox VE node (IDs HW-NN, docs/STAGE2.md §5) from `tulpar hw problems --json`
+# (lspci -k, kernel log of the current boot). Imported by check/cluster.yml: runs with the checks of the cluster
+# component. A check never passes on data that could not be read.
+- name: Checks | hardware of the nodes
+  hosts: evi_nodes
+  gather_facts: false
+  tags: [check, cluster, hardware]
+  tasks:
+    - name: Checks | hardware  # noqa: ignore-errors
+      ignore_errors: true
+      block:
+        - name: Checks | devices without drivers and firmware errors
+          ansible.builtin.command:
+            argv: [tulpar, hw, problems, --json]
+          register: chk_hw_raw
+          changed_when: false
+          check_mode: false
+
+        - name: Checks | parsed hardware report
+          ansible.builtin.set_fact:
+            chk_hw: "{{ chk_hw_raw.stdout | from_json }}"
+
+        - name: CHECK HW-01 | Для каждого PCI-устройства, которому нужен драйвер, драйвер загружен
+          ansible.builtin.assert:
+            that:
+              - chk_hw.complete.pci | default(false)
+              - chk_hw.missing_driver | length == 0
+            success_msg: >-
+              PCI-устройств {{ chk_hw.pci_total }}, требуют драйвер {{ chk_hw.pci_need_driver }} — у всех драйвер загружен
+            fail_msg: >-
+              {{ (chk_hw.missing_driver | map(attribute='text') | list) | join('; ')
+                 if chk_hw.complete.pci | default(false) else (chk_hw.errors | join('; ')) }}
+
+        - name: CHECK HW-02 | В журнале ядра нет ошибок загрузки прошивок (firmware)
+          ansible.builtin.assert:
+            that:
+              - chk_hw.complete.kernel_log | default(false)
+              - chk_hw.firmware | length == 0
+            success_msg: "ошибок загрузки прошивок с момента загрузки узла нет"
+            fail_msg: >-
+              {{ (chk_hw.firmware | map(attribute='text') | list) | join('; ') ~ ' — установите/обновите pve-firmware и перезагрузите узел'
+                 if chk_hw.complete.kernel_log | default(false) else (chk_hw.errors | join('; ')) }}

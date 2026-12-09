@@ -1,0 +1,38 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Резервная копия конфигурации"), _("Одна кнопка — вся конфигурация площадки: контроллер (seed, настройки консоли, роли, политики), конфигурация каждого кластера EVI и сеть каждого узла. Диски ВМ, метрики, резервные копии ВМ и журналы в неё не входят.")) }}
+<div class="card">
+  <h2>{{ _("Создать копию") }}</h2>
+  {% if busy %}<p class="msg info">{{ _("Копия создаётся:") }} <a href="/jobs/{{ busy.id|data }}">{{ busy.title }}</a></p>{% endif %}
+  <form method="post" action="/backup/create" class="form" autocomplete="off">{{ m.csrf_field(csrf) }}
+    <p class="small">{{ _("С паролем — копия со всеми секретами (ключи, токены, пароли служб), зашифрована AES-256-GCM. Пароль не хранится нигде: без него копию не открыть.") }}<br>{{ _("Без пароля — только конфигурация: секреты, ключи и пароли вырезаны, контакты людей скрыты. Такую копию можно отправить в поддержку.") }}</p>
+    <label>{{ _("Пароль копии") }} <input type="password" name="password" autocomplete="new-password" minlength="{{ min_password }}" maxlength="1024"></label>
+    <label>{{ _("Пароль ещё раз") }} <input type="password" name="password2" autocomplete="new-password" minlength="{{ min_password }}" maxlength="1024"></label>
+    <p class="small muted">{{ _("Пароль — не короче {n} знаков. Оставьте поля пустыми, чтобы сделать копию без секретов.", n=min_password) }}</p>
+    <button class="primary"{% if busy %} disabled{% endif %}>{{ _("Создать резервную копию") }}</button>
+  </form>
+</div>
+<div class="card">
+  <h2>{{ _("Копии на контроллере") }}</h2>
+  {% if backups %}<div class="tablewrap"><table>
+    <tr><th>{{ _("Копия") }}</th><th>{{ _("Создана") }}</th><th>{{ _("Размер") }}</th><th>{{ _("Состав") }}</th><th></th></tr>
+    {% for b in backups %}<tr><td class="mono small"><a href="/backup/file/{{ b.name|data }}" download>{{ b.name|data }}</a></td><td>{{ b.time|ts }}</td><td>{{ b.size|bytes }}</td>
+      <td>{% if b.encrypted %}<span class="badge ok">{{ _("с секретами, зашифрована") }}</span>{% else %}<span class="badge muted">{{ _("без секретов") }}</span>{% endif %}</td>
+      <td><form method="post" action="/backup/delete" class="inline-form" data-confirm="{{ _('Удалить копию {name}?', name=b.name) }}">{{ m.csrf_field(csrf) }}<input type="hidden" name="name" value="{{ b.name|data }}"><button class="link danger">{{ _("Удалить") }}</button></form></td></tr>{% endfor %}
+  </table></div>
+  <p class="small muted">{{ _("На контроллере хранятся последние {n} копий. Храните копии и вне площадки: если контроллер утрачен, копии на нём утрачены вместе с ним.", n=keep) }}</p>
+  {% else %}{{ m.empty(_("Копий ещё нет.")) }}{% endif %}
+</div>
+<div class="card">
+  <h2>{{ _("Восстановить") }}</h2>
+  <p class="small">{{ _("Восстанавливается часть контроллера: /etc/tulpar и настройки консоли. Файлы кластеров и узлов показываются в плане и восстанавливаются вручную: конфигурацию кластера (/etc/evi) меняет только его кворум.") }}</p>
+  <p class="small">{{ _("Сначала копия проверяется и показывается план: какие файлы будут добавлены и заменены. Перед записью заменяемые файлы сохраняются на контроллере, чтобы восстановление можно было отменить.") }}</p>
+  <form method="post" action="/backup/restore/upload?_up={{ upload_token('/backup/restore/upload')|urlencode|data }}" enctype="multipart/form-data" class="form" autocomplete="off">{{ m.csrf_field(csrf) }}
+    <label>{{ _("Пароль копии (если она с секретами)") }} <input type="password" name="password" autocomplete="off" maxlength="1024"></label>
+    <label>{{ _("Файл копии") }} <input type="file" name="archive" accept=".tcb,.gz" required></label>
+    <button>{{ _("Проверить копию и показать план") }}</button>
+  </form>
+</div>
+{% endblock %}

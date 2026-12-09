@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: BUSL-1.1
+---
+# Runs on every PVE node after the SDN apply (vrfbr_<zone> exists by then). docs/ru/FABRIC.md §5: on one of several
+# exit nodes the reply to a VM can come back from the data-centre network through another exit node and arrive over
+# the L3 VNI bridge vrfbr_<zone> with an outside source address; the reverse-path filter (pve-firewall.conf:
+# net.ipv4.conf.all.rp_filter = 2) drops it. Only that bridge is exempted; every other interface keeps its own loose
+# filter. Found in the real-kernel lab (tests/e2e/fabric, step egress).
+- name: SDN | return path through other exit nodes — what this node needs
+  ansible.builtin.set_fact:
+    sdn_rpf_zone: "{{ sdn_rpf_model.zone | default('') }}"
+    # the IPAM's tenants: a VRF and an L3 VNI bridge vrfbr_<tenant> each, the same exit nodes (FABRIC.md §12)
+    sdn_rpf_tenants: "{{ sdn_rpf_model.tenants | default([]) | map(attribute='id') | list }}"
+    sdn_rpf_needed: >-
+      {{ inventory_hostname in (sdn_rpf_model.exit_nodes | default([]))
+         and (sdn_rpf_model.exit_nodes | default([]) | length) >= 2 }}
+  vars:
+    sdn_rpf_model: "{{ tulpar | tulpar_fabric_for(inventory_hostname) }}"
+
+# The node's fabric report (tulpar fabric status) tells the fabric's own zone from the IPAM's tenants by this file:
+# all are EVPN zones of the same controller, and nothing in /etc/pve/sdn says which is the fabric's (FABRIC.md §12).
+- name: SDN | the platform's settings directory (the package makes it)
+  ansible.builtin.file:
+    path: /etc/tulpar
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when: sdn_rpf_zone | length > 0
+
+- name: SDN | the fabric's own zone for the node's fabric report
+  ansible.builtin.copy:
+    content: "{{ sdn_rpf_zone }}\n"
+    dest: /etc/tulpar/fabric-zone
+    owner: root
+    group: root
+    mode: "0644"
+  when: sdn_rpf_zone | length > 0
+
+- name: SDN | no fabric zone file without the fabric
+  ansible.builtin.file:
+    path: /etc/tulpar/fabric-zone
+    state: absent
+  when: sdn_rpf_zone | length == 0
+
+- name: SDN | reverse-path filter exemption of the L3 VNI bridge (one of several exit nodes)
+  ansible.builtin.template:
+    src: tulpar-fabric-sysctl.conf.j2
+    dest: /etc/sysctl.d/tulpar-fabric.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: sdn_rpf_needed | bool
+
+- name: SDN | no exemption on other nodes
+  ansible.builtin.file:
+    path: /etc/sysctl.d/tulpar-fabric.conf
+    state: absent
+  register: sdn_rpf_gone
+  when: not (sdn_rpf_needed | bool)
+
+- name: SDN | reverse-path filter now (all, L3 VNI bridges)
+  ansible.builtin.shell: >-
+    cat /proc/sys/net/ipv4/conf/all/rp_filter;
+    {% for z in [sdn_rpf_zone] + sdn_rpf_tenants %}
+    cat /proc/sys/net/ipv4/conf/vrfbr_{{ z }}/rp_filter 2>/dev/null || echo none;
+    {% endfor %}
+  register: sdn_rpf_now
+  changed_when: false
+  check_mode: false
+  when: sdn_rpf_needed | bool
+
+# the file covers boots and re-created bridges (udev runs systemd-sysctl for every new interface); this applies it now
+- name: SDN | reverse-path filter exemption applied
+  ansible.builtin.command: /usr/lib/systemd/systemd-sysctl /etc/sysctl.d/tulpar-fabric.conf
+  when:
+    - sdn_rpf_needed | bool
+    - sdn_rpf_now.stdout_lines[0] != '0' or (sdn_rpf_now.stdout_lines[1:] | reject('in', ['0', 'none']) | list | length > 0)
+  changed_when: true
+
+- name: SDN | reverse-path filter back to the configured system value  # noqa: no-handler
+  ansible.builtin.command: /usr/lib/systemd/systemd-sysctl --prefix=/net/ipv4/conf/all
+  when: sdn_rpf_gone is changed
+  changed_when: true

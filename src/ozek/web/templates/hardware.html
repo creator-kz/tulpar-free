@@ -1,0 +1,62 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Оборудование"), _("Процессоры, память, NUMA, устройства PCI и их драйверы, сетевые карты, порты FC и идентификаторы инициаторов каждого узла — по отчётам узлов. Замечания (нет драйвера, ошибка загрузки микропрограммы) — с подсказками, что проверить."), help) }}
+{% if api_note %}<div class="msg warn">{{ api_note|t }}</div>{% endif %}
+{% for c, e in errors.items() %}<div class="msg err">{{ _("Кластер «{c}»: нет данных — {e}", c=c, e=e) }}</div>{% endfor %}
+{{ m.filters("/hardware", f, cluster_names, site_list, node_names) }}
+<div class="tiles">
+  <div class="tile {{ ('ok' if tiles.reported == tiles.total and not tiles.stale else 'warn')|data }}"><div class="v">{{ _("{reported} из {total}", reported=tiles.reported, total=tiles.total) }}</div><div class="k">{{ _("Узлов прислали отчёт") }}{% if tiles.stale %}{{ _("; устарели: {stale}", stale=tiles.stale) }}{% endif %}</div></div>
+  <div class="tile {{ ('warn' if tiles.missing else 'ok')|data }}"><div class="v">{{ tiles.missing }}</div><div class="k">{{ _("Устройств без драйвера") }}</div></div>
+  <div class="tile {{ ('warn' if tiles.firmware else 'ok')|data }}"><div class="v">{{ tiles.firmware }}</div><div class="k">{{ _("Ошибок загрузки микропрограмм") }}</div></div>
+  <div class="tile {{ ('muted' if not tiles.fc_total else ('ok' if tiles.fc_online == tiles.fc_total else 'warn'))|data }}"><div class="v">{{ _("{fc_online} из {fc_total}", fc_online=tiles.fc_online, fc_total=tiles.fc_total) }}</div><div class="k">{{ _("Портов FC в сети") }}</div></div>
+</div>
+
+<div class="card">
+  <h2>{{ _("Узлы") }}</h2>
+  {% if rows %}
+  <div class="tablewrap"><table>
+    <tr><th>{{ _("Узел") }}</th>{% if multi %}<th>{{ _("Кластер") }}</th>{% endif %}<th>{{ _("Площадка") }}</th><th>{{ _("Процессор") }}</th><th>{{ _("Память") }}</th><th>NUMA</th><th>{{ _("Сетевые карты") }}</th><th>{{ _("Порты FC") }}</th><th>{{ _("Замечания") }}</th><th>{{ _("Отчёт") }}</th></tr>
+    {% for r in rows %}<tr{% if r.problems %} class="degraded"{% endif %}>
+      <td><a href="/hardware/{{ r.name|data }}">{{ r.name }}</a>{% if r.controller %} {{ _('<span class="pill">контроллер</span>') }}{% endif %}<div class="small mono muted">{{ r.ip or "" }}</div></td>
+      {% if multi %}<td>{{ r.cluster }}</td>{% endif %}<td>{{ r.site }}</td>
+      {% if r.hw %}
+      <td class="small">{{ r.hw.cpu.model or "—" }}{% if r.hw.cpu.sockets or r.hw.cpu.cores %}<div class="muted">{% if r.hw.cpu.sockets %}{{ _("сокетов {sockets},", sockets=r.hw.cpu.sockets) }} {% endif %}{% if r.hw.cpu.cores %}{{ _("ядер {cores}", cores=r.hw.cpu.cores) }}{% endif %}{% if r.hw.cpu.threads %}{{ _(", потоков {threads}", threads=r.hw.cpu.threads) }}{% endif %}</div>{% endif %}</td>
+      <td class="nowrap">{{ r.hw.memory.total_bytes|bytes if r.hw.memory.total_bytes else "—" }}</td>
+      <td>{{ r.hw.numa|length if r.hw.numa else "—" }}</td>
+      <td>{{ r.hw.nics|length if r.hw.nics else "—" }}</td>
+      <td>{% if r.hw.fc %}{% set on = r.hw.fc|selectattr("online")|list|length %}<span class="badge {{ ('ok' if on == r.hw.fc|length else 'warn')|data }}">{{ _("{on} / {fc} в сети", on=on, fc=r.hw.fc|length) }}</span>{% else %}—{% endif %}</td>
+      <td class="small">{% if r.hw.missing %}<div>{{ _('<span class="badge warn">нет драйвера</span> {hw}', hw=r.hw.missing|length) }}</div>{% endif %}{% if r.hw.firmware %}<div>{{ _('<span class="badge warn">микропрограмма</span> {firmware}', firmware=r.hw.firmware|length) }}</div>{% endif %}{% if not r.hw.missing and not r.hw.firmware %}<span class="muted">{{ _("нет") }}</span>{% endif %}</td>
+      {% else %}<td colspan="6" class="small muted">{{ _("нет данных кластера") if not r.cluster_ok else "—" }}</td>{% endif %}
+      <td>{% if r.cluster_ok %}{{ m.age(r.fresh) }}{% else %}<span class="badge muted">{{ _("нет данных") }}</span>{% endif %}</td>
+    </tr>{% endfor %}
+  </table></div>
+  {% else %}{{ m.empty(_("Узлов с замечаниями нет.") if f.problems else _("Нет узлов.")) }}{% endif %}
+</div>
+
+<div class="card" id="ids">
+  <h2>{{ _("Идентификаторы для СХД") }}</h2>
+  <p class="small muted">{{ _("WWPN портов FC — для зонирования в фабриках и групп инициаторов на массиве, IQN — для маскирования LUN iSCSI, hostnqn — для NVMe-oF. Значения в формате, который принимают коммутаторы и массивы (WWPN через двоеточие).") }}</p>
+  {% if all_rows %}
+  <div class="tablewrap"><table class="ids">
+    <tr><th>{{ _("Узел") }}</th><th>{{ _("Порты FC: WWPN") }}</th><th>{{ _("WWNN, состояние") }}</th><th>IQN iSCSI</th><th>hostnqn NVMe</th></tr>
+    {% for r in all_rows %}<tr>
+      <td>{{ r.name }}</td>
+      {% if r.hw %}
+      <td>{% for p in r.hw.fc %}<div><span class="mono">{{ p.wwpn or "—" }}</span> {{ m.copy(p.wwpn) }} <span class="small muted">{{ p.host }}</span></div>{% else %}<span class="muted">—</span>{% endfor %}</td>
+      <td class="small">{% for p in r.hw.fc %}<div><span class="mono">{{ p.wwnn or "—" }}</span> {{ m.badge("online" if p.online else "warn", p.state) }}{% if p.speed %} {{ p.speed }}{% endif %}</div>{% else %}<span class="muted">—</span>{% endfor %}</td>
+      <td>{% if r.hw.iqn %}<span class="mono small">{{ r.hw.iqn }}</span> {{ m.copy(r.hw.iqn) }}{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td>{% if r.hw.hostnqn %}<span class="mono small">{{ r.hw.hostnqn }}</span> {{ m.copy(r.hw.hostnqn) }}{% else %}<span class="muted">—</span>{% endif %}</td>
+      {% else %}<td colspan="4" class="small muted">{{ _("нет данных кластера") if not r.cluster_ok else _("узел ещё не прислал отчёт") }}</td>{% endif %}
+    </tr>{% endfor %}
+  </table></div>
+  {% if wwpns or initiators %}
+  <div class="cols">
+    {% if wwpns %}<div class="field"><label for="all-wwpn">{{ _("Все WWPN (узел, порт, WWPN)") }}</label><textarea id="all-wwpn" readonly rows="4">{{ wwpns|data }}</textarea><div class="actions">{{ m.copy(wwpns, _("Копировать все WWPN")) }}</div></div>{% endif %}
+    {% if initiators %}<div class="field"><label for="all-iqn">{{ _("Все IQN и hostnqn") }}</label><textarea id="all-iqn" readonly rows="4">{{ initiators|data }}</textarea><div class="actions">{{ m.copy(initiators, _("Копировать все IQN и hostnqn")) }}</div></div>{% endif %}
+  </div>
+  {% endif %}
+  {% else %}{{ m.empty(_("Нет узлов.")) }}{% endif %}
+</div>
+{% endblock %}
