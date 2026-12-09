@@ -30,7 +30,9 @@ OWN: dict[str, dict[str, Any]] = {
                           ("Apache ECharts", "Apache-2.0 AND BSD-3-Clause"),
                           # 1.50.0: the migrator's agent and what its Go binaries carry
                           ("Tulpar migration agent", "LicenseRef-Tulpar-Commercial"),
-                          ("Go standard library", "BSD-3-Clause"), ("golang.org/x/sys", "BSD-3-Clause")]},
+                          ("Go standard library", "BSD-3-Clause"), ("golang.org/x/sys", "BSD-3-Clause"),
+                          # 1.52.0: the device library of the racks (tools/devicetypes/SOURCE)
+                          ("NetBox devicetype-library", "CC0-1.0")]},
     "hoststore-sds": {"licences": ["LicenseRef-Tulpar-Commercial"], "includes": []},
     "tulpar-vdi-client": {"licences": ["LicenseRef-Tulpar-Commercial"], "includes": []},
     "tulpar-site": {"licences": ["LicenseRef-Tulpar-Commercial"], "includes": []},      # the seed of a site

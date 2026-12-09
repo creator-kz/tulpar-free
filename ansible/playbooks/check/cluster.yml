@@ -96,7 +96,7 @@
               clu_dcui_st.ConditionResult | default('?') }}, LoadState={{ clu_dcui_st.LoadState | default('?') }}
               — systemctl status tulpar-dcui, journalctl -b -u tulpar-dcui
 
-        # 1.22.0 (docs/STAGE22.md §2.6): the nodes have no web service of the base system (Sergey's decision of 17.11
+        # 1.22.0 (docs/STAGE22.md §2.6): the nodes have no web service of the base system (the owner's decision of 17.11
         # done to the end on 30.11) — its unit never starts (the drop-in of the node's package), nothing listens on
         # its port
         - name: Checks | the web service of the base system

@@ -866,7 +866,23 @@ def hardware_view(doc: dict | None, san_doc: dict | None = None) -> dict | None:
         "kernel_log_complete": complete.get("kernel_log", True) is not False,
         "errors": [str(e)[:300] for e in doc.get("errors") or [] if e] if isinstance(doc.get("errors"), list)
         else [],
+        "system": system_view(doc.get("system")),
     }
+
+
+SYSTEM_KEYS = ("vendor", "product", "version", "family", "sku", "board_vendor", "board")
+
+
+def system_view(raw: Any) -> dict | None:
+    """1.52.0: the server's maker and model as its report says them (DMI, ``tulpar.hardware``): the known keys only,
+    texts at most 128 characters, the chassis type a number; no report of it — ``None``."""
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, Any] = {k: (str(raw[k])[:128] if raw.get(k) not in (None, "") else None) for k in SYSTEM_KEYS}
+    ct = raw.get("chassis_type")
+    out["chassis_type"] = ct if isinstance(ct, int) and not isinstance(ct, bool) else (
+        int(ct) if isinstance(ct, str) and ct.isdigit() else None)
+    return out
 
 
 # --- tuning ----------------------------------------------------------------------------------------------------

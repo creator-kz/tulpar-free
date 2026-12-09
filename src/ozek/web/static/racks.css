@@ -1,0 +1,77 @@
+/* SPDX-License-Identifier: BUSL-1.1 */
+/* The racks (1.52.0, docs/superpowers/specs/2026-12-09-device-visualization-design.md §6.5): the hall of «Стойки»,
+   the node's facade, the dashboard's mini-racks. A rack is black steel in either theme; what lives on it is drawn by
+   racks.js on a canvas over the drawing (.rack-live). The pulse of the mini-racks rests with «less motion» and on a
+   hidden tab (html.calm, html.paused of motion.js). */
+
+.racks-bar { display: flex; flex-wrap: wrap; gap: .6rem 1.4rem; align-items: center; margin: .4rem 0 1rem; }
+.racks-face { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.racks-face a { padding: .3rem .9rem; color: var(--text); text-decoration: none; }
+.racks-face a.on { background: var(--accent); color: #fff; }
+.racks-legend { display: inline-flex; flex-wrap: wrap; gap: .25rem .7rem; align-items: center; color: var(--muted); }
+.racks-legend .lg { display: inline-block; width: .7rem; height: .7rem; border-radius: 50%; margin-right: .25rem;
+  vertical-align: -.05rem; }
+.lg.p-on { background: #3ade78; box-shadow: 0 0 6px #3ade78; } .lg.p-off { background: #22262c; }
+.lg.p-unknown { background: #808892; } .lg.s-warn { background: #ffb224; box-shadow: 0 0 6px #ffb224; }
+.lg.s-crit { background: #ff3a34; box-shadow: 0 0 6px #ff3a34; }
+
+/* the hall: racks side by side in rows, standing on a floor, seen slightly from above */
+.rack-hall { perspective: 1600px; perspective-origin: 50% -20%; }
+.rack-site { margin: 1.2rem 0 .4rem; }
+.rack-row { margin: 0 0 1.6rem; }
+.rack-row h3 { margin: 0 0 .5rem; font-size: .95rem; color: var(--muted); }
+.rack-line { display: flex; flex-wrap: wrap; gap: 1.4rem; align-items: flex-end; padding: 0 .4rem 1.4rem;
+  background: linear-gradient(to bottom, transparent calc(100% - 1.4rem), rgba(0, 0, 0, .10) calc(100% - 1.4rem),
+  transparent); border-radius: 0 0 12px 12px; }
+.rack { margin: 0; width: min(100%, 240px); transform: rotateX(4deg); transform-origin: 50% 100%; }
+.rack figcaption { text-align: center; margin-top: .45rem; font-size: .85rem; }
+.rack-wrap, .device-wrap { position: relative; line-height: 0; }
+.rack-wrap { border-radius: 7px; box-shadow: 0 18px 28px -10px rgba(0, 0, 0, .55), 0 2px 0 rgba(255, 255, 255, .05) inset; }
+.rack-face, .device-face { width: 100%; height: auto; display: block; }
+.rack-live { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
+.rack-notes { margin: .4rem 0 0; padding-left: 1.1rem; line-height: 1.35; color: var(--muted); }
+
+/* the drawing's parts (racks are black steel in either theme) */
+.rk-hole { fill: #07080a; } .rk-unum { fill: #9aa3ad; font: 9px ui-monospace, monospace; }
+.rk-ear { stroke: rgba(0, 0, 0, .35); stroke-width: .6; } .rk-screw { fill: #8d959e; stroke: #3c4249; stroke-width: .8; }
+.rk-body { stroke: rgba(0, 0, 0, .45); stroke-width: .8; }
+.rk-bay { fill: #1c2025; stroke: #5f6872; stroke-width: .7; } .rk-bay.v { fill: #23272d; }
+.rk-grip { fill: #8b949d; } .rk-vent { opacity: .95; }
+.rk-btn { fill: #1a1d21; stroke: #9aa3ad; stroke-width: 1; }
+.rk-port { fill: #0c0e10; stroke: #6c757e; stroke-width: .6; } .rk-port.sfp { fill: #2a3037; stroke: #a5afb8; }
+.rk-port.con { fill: #1b3a5a; stroke: #6a8fb3; }
+.rk-psu { fill: #2b3036; stroke: #5d656e; stroke-width: .7; } .rk-fan { fill: #101215; stroke: #4b525a; stroke-width: .8; }
+.rk-canister { fill: #262b31; stroke: #59616a; stroke-width: .7; }
+.rk-lcd { fill: #0e2a33; stroke: #3d6c7a; stroke-width: .8; } .rk-socket { fill: #121417; stroke: #59616a; }
+.rk-label { fill: #e8edf1; font: 600 10px ui-sans-serif, system-ui, sans-serif; } .rk-label.dim { fill: #9aa3ad; }
+.rk-hidden { fill: #1b1e22; stroke: #343a41; stroke-dasharray: 4 3; }
+.rk-sim { fill: #e8edf1; font: 700 13px ui-sans-serif, system-ui, sans-serif; opacity: .85; }
+.rk-gloss, .rk-glass { pointer-events: none; }
+.dev-link { cursor: pointer; } .dev-link:hover .rk-gloss, .dev-link:focus .rk-gloss { fill: rgba(255, 255, 255, .10); }
+/* the lights as the page says them, for a page without scripts (racks.js lights them over a canvas) */
+.led-strip { fill: #2d3238; } .led.pwr { fill: #4a5058; }
+.dev.p-on .led.pwr { fill: #3ade78; } .dev.p-on .led-strip { fill: #1f6b40; }
+.dev.p-off .led.pwr { fill: #22262c; }
+.dev.s-warn .led-strip { fill: #ffb224; } .dev.s-crit .led-strip { fill: #ff3a34; }
+
+/* the node's page: front and rear one over the other */
+.device-faces { display: grid; gap: .8rem; }
+.device-side { margin: 0; }
+.device-wrap { border-radius: 4px; box-shadow: 0 10px 18px -10px rgba(0, 0, 0, .6); }
+
+/* the dashboard's card */
+.mini-racks { display: flex; flex-wrap: wrap; gap: .7rem; align-items: flex-end; }
+.mini-rack-link { display: inline-flex; flex-direction: column; align-items: center; gap: .2rem; color: var(--text);
+  text-decoration: none; }
+.mini-rack { width: 34px; height: auto; display: block; }
+.mini-shell { fill: #15181c; stroke: #3a4048; stroke-width: 1; }
+.mini-dev { fill: #808892; } .mini-dev.p-on { fill: #3ade78; } .mini-dev.p-off { fill: #3a3f46; }
+.mini-dev.s-warn { fill: #ffb224; } .mini-dev.s-crit { fill: #ff3a34; } .mini-dev.hidden { fill: #3a3f46; }
+.mini-dev.rear { opacity: .7; }
+@media screen and (prefers-reduced-motion: no-preference) {
+  .mini-dev.s-crit { animation: rk-pulse 1.2s ease-in-out infinite; }
+  .mini-dev.s-warn { animation: rk-pulse 2.4s ease-in-out infinite; }
+}
+@keyframes rk-pulse { 50% { opacity: .45; } }
+html.calm .mini-dev { animation: none !important; }
+html.paused .mini-dev { animation-play-state: paused !important; }

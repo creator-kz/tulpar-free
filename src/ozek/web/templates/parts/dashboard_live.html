@@ -12,6 +12,7 @@
     {{ draw.gauges(gauges) }}
   </div>
 </div>{% endif %}
+{% if racks %}{% include "parts/racks_mini.html" %}{% endif %}
 <div class="tiles">
 {% for t in tiles %}<a class="tile {{ t.s|data }}" href="{{ t.href|data }}"><div class="v">{{ t.v }}</div><div class="k">{{ t.k }}</div></a>{% endfor %}
 </div>

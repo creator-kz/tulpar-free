@@ -26,7 +26,8 @@ READ = ("GET", "HEAD", "OPTIONS")
 NO_GRANTS = rbac.Grants()      # nothing is allowed: what a request without a session holds (rbac_mw)
 
 PUBLIC = {"/login", "/logout", "/favicon.ico", "/ui", "/api/login", "/api/logout",
-          "/api/session", "/{tail}", "/iac/providers/{tail}"}     # 1.31.0: the provider's mirror (tofu init)
+          "/api/session", "/{tail}", "/iac/providers/{tail}",     # 1.31.0: the provider's mirror (tofu init)
+          "/ui/devices/{name}"}     # 1.52.0: the CC0 device library's photos, like the rest of /ui (ozek.web.devices)
 
 # (methods, canonical path) → privilege; "R" = GET/HEAD, "W" = any other method
 RULES: dict[tuple[str, str], str] = {}
@@ -182,6 +183,7 @@ OPEN_READ = frozenset({
     "/monitoring/storage/{id}", "/monitoring/guests", "/monitoring/ceph",
     "/hardware", "/hardware/{node}", "/san", "/san/attach", "/san/iscsi", "/tuning", "/network", "/network/ipam",
     "/network/ipam/segments/{seg}",
+    "/racks", "/racks/state",                   # 1.52.0: the API shows a user of some clusters their own nodes
     "/metrics", "/metrics/network", "/metrics/storage", "/metrics/explore", "/metrics/explore.csv",
     "/guests", "/guests/new", "/nodes", "/storages", "/tasks", "/backups", "/drs", "/availability",
     "/pools", "/pools/new", "/inventory",       # 1.14.0: pools of the user's clusters and pools; folders and tags

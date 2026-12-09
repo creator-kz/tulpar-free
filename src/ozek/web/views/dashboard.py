@@ -3,12 +3,17 @@
 
 from __future__ import annotations
 
+import logging
+
 from aiohttp import web
 
 from ... import i18n, topology
 from ...monitor.collect import known
-from .. import access, data, render
+from .. import access, apiclient, data, render
 from .common import is_fragment, last_acceptance, thresholds
+
+log = logging.getLogger(__name__)
+MINI_RACKS = 24             # 1.52.0: the card «Стойки» shows at most this many racks (the hall has the rest)
 
 STATUS_TEXT = {
     "ok": "Платформа работает штатно",
@@ -206,8 +211,23 @@ def _ctx(request: web.Request) -> dict:
     }
 
 
+async def _racks(request: web.Request) -> dict:
+    """1.52.0: the racks for the card «Стойки» (the caller's, through the API); none or no answer — no card."""
+    try:
+        body, _n = await apiclient.read(request, "/racks")
+        if not body.get("items"):
+            return {"racks": [], "racks_state": None}
+        state, _n = await apiclient.read(request, "/racks/state")
+    except apiclient.ApiProblem:
+        return {"racks": [], "racks_state": None}
+    except Exception:  # noqa: BLE001 - the card is an addition: a failure of the racks never takes the overview down
+        log.exception("the dashboard's card «Стойки»")
+        return {"racks": [], "racks_state": None}
+    return {"racks": body["items"][:MINI_RACKS], "racks_state": state, "racks_more": len(body["items"]) > MINI_RACKS}
+
+
 async def index(request: web.Request) -> web.Response:
-    ctx = _ctx(request)
+    ctx = _ctx(request) | await _racks(request)
     if is_fragment(request):
         return render.fragment(request, "parts/dashboard_live.html", **ctx)
     wide = access.scope_of(request) is None

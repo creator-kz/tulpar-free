@@ -20,7 +20,7 @@ from tulpar import evi, ext, realms
 from tulpar.web import app as core
 
 from .. import __version__, i18n
-from . import access, draw, js_texts
+from . import access, draw, draw_racks, js_texts
 
 TEMPLATES = Path(__file__).parent / "templates"
 
@@ -30,7 +30,7 @@ NAV = [
         "Состояние",
         [("dashboard", "Обзор", "/"), ("monitoring", "Мониторинг", "/monitoring"), ("alerts", "Оповещения", "/alerts"),
          ("notify", "Уведомления", "/notify"), ("oncall", "Дежурство", "/oncall"), ("gsm", "GSM", "/gsm"),
-         ("hardware", "Оборудование", "/hardware")],
+         ("hardware", "Оборудование", "/hardware"), ("racks", "Стойки", "/racks")],
     ),
     (
         "Виртуализация",
@@ -478,6 +478,7 @@ def setup(app: web.Application) -> jinja2.Environment:
     env.filters["t"] = i18n.t
     env.filters["data"] = i18n.data         # a person's own text: as it is in every language
     env.globals["draw"] = draw              # 1.21.0: the drawings (docs/STAGE21.md §4)
+    env.globals["racks_draw"] = draw_racks  # 1.52.0: racks and devices (docs/superpowers/specs/…-device-visualization)
     # 1.25.0: every form's own key — sent as the API's Idempotency-Key, a second submit of it is the first answer
     env.globals["new_idem"] = lambda: secrets.token_urlsafe(12)
     app["jinja"] = env

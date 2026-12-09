@@ -49,6 +49,8 @@ hardware.json (envelope shared with san.json and tuning.json)::
     firmware_errors  [{"file": "intel/ice/ddp/ice.pkg" | null, "error": "-2" | null, "driver": "ice" | null,
                        "device": "0000:3b:00.0" | null, "message": "<kernel log line>", "count": int,
                        "exists_now": bool (the file is present in /lib/firmware now)}]
+    system           {"vendor", "product", "version", "family", "sku", "board_vendor", "board": str | null,
+                      "chassis_type": int | null} — DMI (1.52.0); placeholders of the firmware are null
     problems         [{"id": "drv:<slot>" | "fw:<file or message>", "kind": "missing_driver" | "firmware_error",
                        "reason": "no_module" | "not_bound" | "missing_file" | "reboot", "slot", "device",
                        "driver", "file", "text": "<Russian>", "hint": "<Russian>"}]
@@ -104,7 +106,15 @@ FIRMWARE_DIRS = ("lib/firmware/updates", "lib/firmware")
 FIRMWARE_SUFFIXES = ("", ".xz", ".zst")
 SKIP_DISKS = ("loop", "ram", "zram", "sr", "fd", "dm-", "md", "nbd", "rbd", "drbd", "zd")
 ICE_DDP = "intel/ice/ddp/ice.pkg"
-DEFAULT_SECTIONS = ("kernel", "cpu", "memory", "pci", "nics", "fc", "ids", "disks", "firmware")
+DEFAULT_SECTIONS = ("kernel", "cpu", "memory", "pci", "nics", "fc", "ids", "disks", "firmware", "system")
+# 1.52.0: the server's maker and model (``/sys/class/dmi/id``) — the console finds its picture in the device library
+# (ozek.devicetypes). The placeholders firmware leaves are no answer (``tulpar.dcui.facts`` uses the same words);
+# serial numbers are never read.
+DMI_JUNK = re.compile(r"^(|to be filled.*|default string|system product name|system manufacturer|not specified|"
+                      r"o\.e\.m\.|oem|none|n/a)$", re.I)
+DMI_FILES = (("vendor", "sys_vendor"), ("product", "product_name"), ("version", "product_version"),
+             ("family", "product_family"), ("sku", "product_sku"), ("board_vendor", "board_vendor"),
+             ("board", "board_name"))
 
 
 # --- running commands and reading files -------------------------------------------------------------------
@@ -674,6 +684,16 @@ def _kernel_log(run: Runner, errors: list[str]) -> tuple[str, bool]:
     return "", False
 
 
+def _system(sysroot: str | os.PathLike) -> dict:
+    out: dict[str, Any] = {}
+    for key, name in DMI_FILES:
+        value = " ".join((_read(sysroot, f"/sys/class/dmi/id/{name}") or "").split())
+        out[key] = value[:128] if value and not DMI_JUNK.fullmatch(value) else None
+    ct = _read(sysroot, "/sys/class/dmi/id/chassis_type") or ""
+    out["chassis_type"] = int(ct) if ct.isdigit() else None
+    return out
+
+
 def inventory(sysroot: str | os.PathLike = "/", run: Runner = default_run, *, node: str | None = None,
               now: float | None = None, sections: tuple[str, ...] | list[str] | None = None) -> dict:
     """Collect the hardware.json document of this node (see the module docstring). ``sections`` limits the work
@@ -717,6 +737,8 @@ def inventory(sysroot: str | os.PathLike = "/", run: Runner = default_run, *, no
         problems += firmware_problems(fw)
     if want & {"pci", "firmware"}:
         doc["problems"] = problems
+    if "system" in want:
+        doc["system"] = _system(sysroot)
     doc["complete"] = complete
     doc["errors"] = errors
     return doc

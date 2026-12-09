@@ -24,7 +24,7 @@ from tulpar.jobs import JobManager
 from tulpar.web import app as core
 from tulpar.web.guard import Guard, start_site
 
-from . import data, render, twostep
+from . import data, devices, render, twostep
 
 log = logging.getLogger("ozek.web")
 STATIC = Path(__file__).parent / "static"
@@ -600,6 +600,7 @@ def create_app(
             web.post("/login", login_post),
             web.post("/logout", logout_post),
             web.get("/favicon.ico", favicon),
+            web.get("/ui/devices/{name}", devices.image),     # 1.52.0: the device library's photos (before /ui)
             web.static("/ui", STATIC, show_index=False, follow_symlinks=False),
         ]
     )

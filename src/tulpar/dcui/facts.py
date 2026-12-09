@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import __version__
-from ..hardware import parse_cpuinfo, parse_meminfo
+from ..hardware import DMI_JUNK, parse_cpuinfo, parse_meminfo
 
 Runner = Callable[[list[str]], tuple[int, str]]
 
@@ -72,8 +72,7 @@ def _read(root: Path, path: str) -> str | None:
         return None
 
 
-JUNK = re.compile(r"^(|to be filled.*|default string|system product name|system manufacturer|not specified|"
-                  r"o\.e\.m\.|oem|none|n/a)$", re.I)
+JUNK = DMI_JUNK          # the placeholders of the firmware (one list with the node's report, 1.52.0)
 
 
 def server_name(root: Path) -> str | None:

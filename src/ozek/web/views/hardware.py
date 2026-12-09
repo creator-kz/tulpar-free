@@ -5,13 +5,15 @@ buttons for the storage team — from the node reports (hardware.json + san.json
 
 from __future__ import annotations
 
+import logging
 import time
 
 from aiohttp import web
 
-from ... import nodereports, topology
+from ... import devicetypes, nodereports, racks, topology
 from .. import apiclient, nodedata, render
 
+log = logging.getLogger(__name__)
 HELP = (
     "Данные — из отчётов узлов (hardware.json и san.json). Служба tulpar-node-report.timer обновляет их на каждом "
     "узле раз в 2 минуты и хранит в кластерной файловой системе. Узлы кластера контроллера консоль читает из этих "
@@ -105,7 +107,41 @@ async def node(request: web.Request) -> web.Response:
     # the lights of the chassis (1.21.0): a report not fresh — dark; remarks — amber; else green
     state = "off" if r["fresh"]["state"] != "ok" else ("warn" if r["problems"] else "ok")
     return render.page(request, "hardware_node.html", title=f"Оборудование узла {name}", active="hardware", r=r,
-                       hw=hw, res=res, fc_all=fc_all, multi=len(topology.cluster_names(cfg)) > 1, chassis_state=state)
+                       hw=hw, res=res, fc_all=fc_all, multi=len(topology.cluster_names(cfg)) > 1, chassis_state=state,
+                       facade=await _facade(request, name, hw, state))
+
+
+async def _facade(request: web.Request, name: str, hw: dict | None, chassis_state: str) -> dict | None:
+    """1.52.0: the node's photo facade — its device in a rack (the hall's picture, live) or, outside the racks, its
+    type by DMI; ``None`` — no photo of its front (own or a similar model's): the page draws its report instead."""
+    try:
+        return await _facade_of(request, name, hw, chassis_state)
+    except apiclient.ApiProblem:
+        return None
+    except Exception:  # noqa: BLE001 - the facade is an addition: a failure of the racks keeps the page and its chassis
+        log.exception("the facade of node %s", name)
+        return None
+
+
+async def _facade_of(request: web.Request, name: str, hw: dict | None, chassis_state: str) -> dict | None:
+    body, _n = await apiclient.read(request, "/racks")
+    device = next((d for r in body.get("items") or [] for d in r.get("devices") or []
+                   if not d.get("hidden") and d.get("kind") == "node" and d.get("ref") == name), None)
+    live = device is not None
+    if device is None:
+        device = racks.node_device(name, devicetypes.load(), (hw or {}).get("system"))
+    if device is None or not (device["faces"].get("front") or {}).get("photo"):
+        return None
+    # a node whose report is fresh is on; its remarks are its state (the hall's live layer has more: its alerts)
+    st = {"power": "on" if chassis_state != "off" else "unknown",
+          "state": {"ok": "ok", "warn": "warn"}.get(chassis_state, "unknown")}
+    if live:
+        try:
+            got, _n = await apiclient.read(request, "/racks/state")
+            st = (got.get("devices") or {}).get(device["id"]) or st
+        except apiclient.ApiProblem:
+            pass
+    return {"device": device, "state": st, "live": live}
 
 
 def routes() -> list:

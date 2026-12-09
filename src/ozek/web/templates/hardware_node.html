@@ -1,6 +1,7 @@
 {# SPDX-License-Identifier: BUSL-1.1 -#}
 {% extends "base.html" %}
 {% import "macros.html" as m %}
+{% block head %}{% if facade %}<link rel="stylesheet" href="/ui/racks.css"><script src="/ui/racks.js" defer></script>{% endif %}{% endblock %}
 {% block content %}
 <p class="small"><a href="/hardware">{{ _("← Оборудование") }}</a></p>
 <div class="pagehead">
@@ -19,8 +20,22 @@
   {% for x in hw.firmware %}<div class="msg warn"><b>{{ _("Ошибка загрузки микропрограммы") }}{% if x.driver %} ({{ x.driver }}{% if x.device %}, {{ x.device }}{% endif %}){% endif %}:</b> <span class="mono small">{{ x.text }}</span>{% if x.file %}<div class="small">{{ _('Файл микропрограммы: <span class="mono">{file}</span>', file=x.file) }}</div>{% endif %}<div class="small">{{ x.hint }}</div></div>{% endfor %}
 </div>
 {% endif %}
-{# 1.21.0 (docs/STAGE21.md §4): the server as its report says it #}
+{# 1.21.0 (docs/STAGE21.md §4): the server as its report says it; 1.52.0: as the device library shows its model #}
+{% if facade %}
+<div class="card" id="chassis"><h2>{{ _("Корпус") }}</h2>
+  <div class="device-faces"{% if facade.live %} data-live-src="/racks/state"{% endif %}>
+    {% for side, word in (("front", _("Спереди")), ("rear", _("Сзади"))) %}{% set f = facade.device.faces[side] %}{% if f %}
+    <figure class="device-side"><div class="device-wrap">{{ racks_draw.device_face(facade.device, side, facade.state) }}</div>
+      <figcaption class="small">{{ word }}{% if f.similar %} · {{ _("похожая модель: {similar}", similar=f.similar) }}{% endif %}</figcaption></figure>
+    {% endif %}{% endfor %}
+  </div>
+  <p class="small muted">{% if facade.device.type %}{{ facade.device.type.manufacturer|data }} {{ facade.device.type.model|data }} · {% endif %}{{ _("модель — по DMI сервера") if facade.device.how == "dmi" else _("модель — из seed") }}{% if facade.live %} · <a href="/racks">{{ _("в стойке") }}</a>{% endif %}</p>
+  {% for x in facade.device.remarks %}<div class="msg warn small">{{ x|t }}</div>{% endfor %}
+  <details><summary class="small">{{ _("Корпус по отчёту узла") }}</summary>{{ draw.chassis(r.name, hw, chassis_state) }}</details>
+</div>
+{% else %}
 <div class="card" id="chassis"><h2>{{ _("Корпус") }}</h2>{{ draw.chassis(r.name, hw, chassis_state) }}</div>
+{% endif %}
 <div class="cols">
 <div class="card" id="cpu">
   <h2>{{ _("Процессор, память, NUMA") }}</h2>

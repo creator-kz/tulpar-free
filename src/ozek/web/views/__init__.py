@@ -23,6 +23,7 @@ MODULES = [
     "topology",
     "availability",
     "hardware",
+    "racks",            # 1.52.0: «Стойки» (docs/superpowers/specs/2026-12-09-device-visualization-design.md)
     "san",
     "hoststore",
     "fabric",

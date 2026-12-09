@@ -4,7 +4,7 @@
 One commercial edition with every function: a licence is sockets × term, a JSON payload signed by the vendor
 (Ed25519), bound to the site; licences add up, each with its own end; cores are never counted.
 
-The life of a site (Sergey's decisions, 16.11.2026):
+The life of a site (the owner's decisions, 16.11.2026):
 
 * **trial** — 60 days from the first start of the site, every function;
 * **licensed** — the active licences cover the installed sockets; **over** — they cover fewer: new nodes wait for a
@@ -125,7 +125,7 @@ class LicenceError(ValueError):
 
 
 TYPES = ("production", "test", "demo")
-TYPE_DAYS = {"test": 365, "demo": 90}      # the longest term of a test and of a demo licence (Sergey, 18.11.2026)
+TYPE_DAYS = {"test": 365, "demo": 90}      # the longest term of a test and of a demo licence (the owner, 18.11.2026)
 MARKS = {"test": "Тестовая", "demo": "Демо"}
 TYPE_TEXT = {"production": "продуктивная", "test": "тестовая", "demo": "демо"}
 TERM_TEXT = {"test": "срок тестовой лицензии", "demo": "срок демо-лицензии"}

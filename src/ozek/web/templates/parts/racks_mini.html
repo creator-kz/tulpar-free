@@ -1,0 +1,9 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{# 1.52.0: the dashboard's card «Стойки» — each rack in a few pixels, its devices coloured by their state #}
+<div class="card racks-card">
+  <h2><a href="/racks">{{ _("Стойки") }}</a></h2>
+  <div class="mini-racks">
+  {% for r in racks %}<a class="mini-rack-link" href="/racks">{{ racks_draw.mini_rack(r, racks_state) }}<span class="small">{{ r.name|data }}</span></a>{% endfor %}
+  {% if racks_more %}<a class="small" href="/racks">{{ _("все стойки →") }}</a>{% endif %}
+  </div>
+</div>

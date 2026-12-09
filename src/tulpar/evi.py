@@ -51,7 +51,7 @@ SERVICES = (("cluster-fs", "pve-cluster", "файловая система кл�
             ("time", "chrony", "синхронизация времени"))
 OPTIONAL = {"spice", "ha-crm", "ha-lrm", "firewall"}   # may be stopped on a healthy node — never failed
 # the platform's services under the names people use (evi status, evi restart): the base system's own unit names
-# never reach a person (Sergey, 17.11.2026: no «pve» anywhere in the product)
+# never reach a person (the owner, 17.11.2026: no «pve» anywhere in the product)
 _PUBLIC_UNITS = {unit: name for name, unit, _what in SERVICES if unit != name and unit != "chrony"}
 # 1.22.0: the base system's web service no longer runs (docs/STAGE22.md) — its name in a line still reads «web»
 _PUBLIC_UNITS.update({"pveproxy": "web",

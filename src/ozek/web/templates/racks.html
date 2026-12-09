@@ -1,0 +1,46 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block head %}<link rel="stylesheet" href="/ui/racks.css"><script src="/ui/racks.js" defer></script>{% endblock %}
+{% block content %}
+{{ m.header(_("Стойки"), _("Стойки площадки и устройства в них — фото из библиотеки устройств или рисунок, поверх — питание и состояние узлов. Наведите на устройство — его имя, модель и состояние; щёлкните узел — его оборудование."), help) }}
+{% if api_note %}<div class="msg warn">{{ api_note|t }}</div>{% endif %}
+{% for w in warnings %}<div class="msg warn">{{ w|t }}</div>{% endfor %}
+{% if not sites %}
+<div class="card" id="racks-empty">
+  <h2>{{ _("Стойки ещё не описаны") }}</h2>
+  <p>{{ _("Опишите стойки в seed площадки — раздел racks; консоль покажет их здесь, на страницах узлов и на сводке. Модель узла указывать не нужно: консоль узнает её по DMI сервера.") }}</p>
+  <pre class="mono">{{ example }}</pre>
+</div>
+{% else %}
+<div class="racks-bar">
+  <nav class="racks-face" aria-label="{{ _('Сторона стоек') }}">
+    <a href="/racks"{% if face == "front" %} class="on" aria-current="page"{% endif %}>{{ _("Спереди") }}</a>
+    <a href="/racks?face=rear"{% if face == "rear" %} class="on" aria-current="page"{% endif %}>{{ _("Сзади") }}</a>
+  </nav>
+  <span class="racks-legend small"><i class="lg p-on"></i>{{ _("в сети") }} <i class="lg p-off"></i>{{ _("не в сети") }} <i class="lg p-unknown"></i>{{ _("нет данных") }} <i class="lg s-warn"></i>{{ _("внимание") }} <i class="lg s-crit"></i>{{ _("авария") }}</span>
+  <span class="small muted" data-live-note></span>
+</div>
+<div class="rack-hall" data-live-src="/racks/state" data-face="{{ face|data }}">
+{% for s in sites %}
+  {% if multi_site %}<h2 class="rack-site">{{ s.title|data }}</h2>{% endif %}
+  {% for row in s.rows %}
+  <section class="rack-row">
+    {% if row.name %}<h3>{{ _("Ряд {row}", row=row.name) }}</h3>{% endif %}
+    <div class="rack-line">
+    {% for r in row.racks %}
+      <figure class="rack">
+        <div class="rack-wrap">{{ racks_draw.rack_face(r, face, state) }}</div>
+        <figcaption><b>{{ r.title|data }}</b>{% if r.title != r.name %} <span class="muted">{{ r.name|data }}</span>{% endif %} · {{ r.height }}U</figcaption>
+        {% set notes = r.devices|selectattr("remarks")|list %}
+        {% if notes %}<ul class="rack-notes small">{% for d in notes %}{% for x in d.remarks %}<li><b>{{ d.name|data }}</b>: {{ x|t }}</li>{% endfor %}{% endfor %}</ul>{% endif %}
+      </figure>
+    {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+{% endfor %}
+</div>
+<p class="small muted">{{ _("Изображения устройств — библиотека NetBox devicetype-library (CC0); товарные знаки принадлежат их владельцам.") }}{% if library.commit %} <span class="mono">{{ library.commit[:8]|data }}</span>{% endif %}</p>
+{% endif %}
+{% endblock %}

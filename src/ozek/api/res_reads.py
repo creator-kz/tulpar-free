@@ -341,7 +341,13 @@ async def alerts_get(request: web.Request, call) -> dict:
 HARDWARE = {"id": _S, "cluster": _S, "site": _S, "ip": _S, "controller": _B, "fresh": _S, "collected": _S,
             "age_s": _I, "reported": _B, "reports_ok": _B, "reports_error": _S, "cpu_model": _S, "sockets": _I,
             "cores": _I, "threads": _I, "memory_bytes": _I, "numa_nodes": _I, "kernel": _S, "iqn": _S, "hostnqn": _S,
-            "missing": _L, "firmware": _L, "fc": _L, "nics": _L}
+            "missing": _L, "firmware": _L, "fc": _L, "nics": _L,
+            # 1.52.0: the server's maker and model (DMI of the node's report)
+            "system_vendor": _S, "system_product": _S, "system_version": _S, "system_family": _S, "system_sku": _S,
+            "board_vendor": _S, "board": _S, "chassis_type": _I}
+SYSTEM_FIELDS = {"system_vendor": "vendor", "system_product": "product", "system_version": "version",
+                 "system_family": "family", "system_sku": "sku", "board_vendor": "board_vendor", "board": "board",
+                 "chassis_type": "chassis_type"}
 
 
 class NodeReports:
@@ -395,7 +401,8 @@ def hardware_row(cfg: dict, node: str, entry: dict, now: float, res: dict | None
             "missing": hw.get("missing") or [], "firmware": hw.get("firmware") or [],
             "fc": [{k: p.get(k) for k in ("host", "wwpn", "wwnn", "online", "state", "speed")}
                    for p in hw.get("fc") or []],
-            "nics": [{k: x.get(k) for k in NIC_FIELDS} for x in hw.get("nics") or []]}
+            "nics": [{k: x.get(k) for k in NIC_FIELDS} for x in hw.get("nics") or []],
+            **{k: (hw.get("system") or {}).get(v) for k, v in SYSTEM_FIELDS.items()}}
 
 
 def _node_scopes(cfg: dict, node: str) -> tuple[str, ...]:

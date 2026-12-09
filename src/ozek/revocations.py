@@ -10,7 +10,7 @@ of the vendor's licence keys (``licence_keys.json``; Ed25519 or ECDSA P-256, ``o
 ``number`` grows with every list the vendor signs: a site keeps the list of the greatest number it has seen and never
 takes an older one — a copy of an old list does not bring a licence back. ``date`` is the first day the licence no
 longer works: for the site that is the licence's end, the 30 days of grace follow, then the free edition or read-only
-(Sergey, 18.11.2026: «как при истечении срока»). The list names licences and days only — no customers.
+(the owner, 18.11.2026: «как при истечении срока»). The list names licences and days only — no customers.
 
 The list comes with the updates (``<channel>/revocations.txt`` of the update server — served to every site, a revoked
 one included; ``revocations.txt`` of an offline bundle) or is loaded in «Лицензирование» → «Списки отзыва».

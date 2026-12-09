@@ -26,6 +26,8 @@ TEXTS = (
     "Размещение не рассчитано: исправьте параметры.",
     # inv.js: the frame — the tree, «Действия», the panel of recent tasks and alarms
     "требуется вход", "Нет доступных действий", "Показать панель", "Свернуть", "критично", "внимание",
+    # racks.js (1.52.0): the live layer of the racks gave up asking
+    "нет данных — {n} с",
 )
 
 

@@ -4229,6 +4229,106 @@
     "pattern": "^#[0-9a-fA-F]{6}$"
    }
   },
+  "racks": {
+   "type": "array",
+   "maxItems": 200,
+   "description": "1.52.0: racks of the site and the devices in them (docs/superpowers/specs/2026-12-09-device-visualization-design.md §6.3), pictured by the console under Hardware → Racks",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "name",
+     "height"
+    ],
+    "properties": {
+     "name": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$",
+      "description": "unique on its site"
+     },
+     "site": {
+      "$ref": "#/$defs/siteName",
+      "description": "default: the first site"
+     },
+     "row": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,15}$",
+      "description": "a row of the hall (rows are ordered by name)"
+     },
+     "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+     },
+     "height": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 60,
+      "description": "U"
+     },
+     "devices": {
+      "type": "array",
+      "maxItems": 120,
+      "items": {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "u",
+        "name",
+        "kind"
+       ],
+       "properties": {
+        "u": {
+         "type": "integer",
+         "minimum": 1,
+         "maximum": 60,
+         "description": "the lowest U of the device"
+        },
+        "units": {
+         "type": "integer",
+         "minimum": 1,
+         "maximum": 20,
+         "description": "height in U (default: the model's, else 1)"
+        },
+        "name": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 64
+        },
+        "kind": {
+         "enum": [
+          "node",
+          "switch",
+          "storage",
+          "power",
+          "other"
+         ]
+        },
+        "ref": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 128,
+         "description": "the console's object: a node (default: the name of a node of the seed)"
+        },
+        "model": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 200,
+         "description": "«Maker/Model» or the slug of the device library (a node: its DMI by default)"
+        },
+        "side": {
+         "enum": [
+          "front",
+          "rear"
+         ],
+         "description": "the face it is mounted on (default front)"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "api": {
    "type": "object",
    "description": "The integration API (docs/STAGE24.md): its port on the console's address and the networks it is open to (default: the management network)",

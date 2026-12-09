@@ -27,6 +27,7 @@ import jsonschema
 import yaml
 
 from .. import ext, pvenames
+from .racks import resolve_racks
 
 API_VERSION = "tulpar/v1"
 
@@ -328,6 +329,8 @@ def resolve(seed_in: dict[str, Any], *, arch: str | None = None) -> Resolved:
     vm_storage = _resolve_vm_storage(comps, groups, drs, vdi, ctx)
     pools = _resolve_resource_pools(seed, topology, ctx)
     folders = _resolve_folders(seed, ctx)
+    racks, rack_errors = resolve_racks(seed, sites, nodes)     # 1.52.0: the site's racks («Стойки»)
+    ctx.errors += rack_errors
     api = _resolve_api(seed.get("api") or {}, mgmt, ctx)
 
     # explicit IPs from instances are claimed inside the allocator; finally check
@@ -350,6 +353,7 @@ def resolve(seed_in: dict[str, Any], *, arch: str | None = None) -> Resolved:
         "resource_pools": pools,
         "folders": folders,
         "tag_colors": {k: v.lower() for k, v in sorted((seed.get("tag_colors") or {}).items())},
+        "racks": racks,
         "api": api,
         "guests": guests_cfg,
         "storage": storage,

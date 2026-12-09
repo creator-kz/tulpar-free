@@ -56,6 +56,7 @@ from . import (  # noqa: F401 - they register their operations
     res_nodes,
     res_notify,
     res_pools,
+    res_racks,
     res_reads,
     res_rights,
     res_sdn,
