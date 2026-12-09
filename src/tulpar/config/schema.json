@@ -4322,6 +4322,16 @@
           "rear"
          ],
          "description": "the face it is mounted on (default front)"
+        },
+        "luns": {
+         "type": "array",
+         "maxItems": 64,
+         "items": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+         },
+         "description": "1.53.0, kind storage: the LUNs it serves (storage_id or alias of storage.san.luns, or a WWID); the console lights the state of the nodes' paths to them"
         }
        }
       }

@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: BUSL-1.1 */
-/* The racks (1.52.0, docs/superpowers/specs/2026-12-09-device-visualization-design.md §6.5): the hall of «Стойки»,
-   the node's facade, the dashboard's mini-racks. A rack is black steel in either theme; what lives on it is drawn by
-   racks.js on a canvas over the drawing (.rack-live). The pulse of the mini-racks rests with «less motion» and on a
-   hidden tab (html.calm, html.paused of motion.js). */
+/* The racks (1.52.0–1.53.0, docs/superpowers/specs/2026-12-09-device-visualization-design.md §6.5): the hall of
+   «Стойки», the node's facade, the dashboard's mini-racks. A rack is black steel in either theme; what lives on it is
+   drawn by racks.js on a canvas over the drawing (.rack-live). 1.53.0: the hall in perspective — each row seen from a
+   little above its middle, every cabinet a box with its side panels and roof (pseudo-elements turned in 3D) standing
+   on a raised floor; «Плоский вид» (.flat) takes the 3D away. The pulse of the mini-racks rests with «less motion»
+   and on a hidden tab (html.calm, html.paused of motion.js). */
 
 .racks-bar { display: flex; flex-wrap: wrap; gap: .6rem 1.4rem; align-items: center; margin: .4rem 0 1rem; }
 .racks-face { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
@@ -14,19 +16,43 @@
 .lg.p-on { background: #3ade78; box-shadow: 0 0 6px #3ade78; } .lg.p-off { background: #22262c; }
 .lg.p-unknown { background: #808892; } .lg.s-warn { background: #ffb224; box-shadow: 0 0 6px #ffb224; }
 .lg.s-crit { background: #ff3a34; box-shadow: 0 0 6px #ff3a34; }
+.lg.port { border-radius: 2px; background: #3ade78; box-shadow: 0 0 5px #3ade78; }
+.lg.disk { border-radius: 2px; background: #5ac8ff; box-shadow: 0 0 5px #5ac8ff; }
+.lg.heat { background: radial-gradient(circle, rgba(255, 138, 60, .85), rgba(255, 138, 60, 0) 70%); }
+.lg.path { border-radius: 2px; background: linear-gradient(90deg, #3ade78 33%, #ffb224 33% 66%, #ff3a34 66%); }
+[data-hall-flat][aria-pressed="true"] { background: var(--accent); color: #fff; }
 
-/* the hall: racks side by side in rows, standing on a floor, seen slightly from above */
-.rack-hall { perspective: 1600px; perspective-origin: 50% -20%; }
+/* the hall: racks side by side in rows, standing on a raised floor, each row seen from a little above its middle */
 .rack-site { margin: 1.2rem 0 .4rem; }
 .rack-row { margin: 0 0 1.6rem; }
 .rack-row h3 { margin: 0 0 .5rem; font-size: .95rem; color: var(--muted); }
 .rack-line { display: flex; flex-wrap: wrap; gap: 1.4rem; align-items: flex-end; padding: 0 .4rem 1.4rem;
-  background: linear-gradient(to bottom, transparent calc(100% - 1.4rem), rgba(0, 0, 0, .10) calc(100% - 1.4rem),
-  transparent); border-radius: 0 0 12px 12px; }
-.rack { margin: 0; width: min(100%, 240px); transform: rotateX(4deg); transform-origin: 50% 100%; }
+  perspective: 1500px; perspective-origin: 50% -35%;
+  background:
+    linear-gradient(to bottom, transparent calc(100% - 1.4rem), rgba(0, 0, 0, .14) calc(100% - 1.4rem), transparent),
+    repeating-linear-gradient(90deg, rgba(127, 127, 127, .10) 0 1px, transparent 1px 60px) bottom / 100% 1.4rem
+    no-repeat;
+  border-radius: 0 0 12px 12px; }
+.rack { margin: 0; width: min(100%, 240px); position: relative; transform: rotateX(4deg); transform-origin: 50% 100%;
+  transform-style: preserve-3d; }
 .rack figcaption { text-align: center; margin-top: .45rem; font-size: .85rem; }
 .rack-wrap, .device-wrap { position: relative; line-height: 0; }
-.rack-wrap { border-radius: 7px; box-shadow: 0 18px 28px -10px rgba(0, 0, 0, .55), 0 2px 0 rgba(255, 255, 255, .05) inset; }
+.rack-wrap { border-radius: 7px; transform-style: preserve-3d;
+  box-shadow: 0 18px 28px -10px rgba(0, 0, 0, .55), 0 2px 0 rgba(255, 255, 255, .05) inset; }
+/* a cabinet's depth: its side panels (perforated steel) and its roof, turned into the hall */
+.rack-wrap::before, .rack-wrap::after { content: ""; position: absolute; top: 0; width: 68px; height: 100%;
+  border-radius: 3px; pointer-events: none;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(0, 0, 0, .55) 0 1.1px, transparent 1.3px) 0 0 / 6px 6px,
+    linear-gradient(90deg, #0c0e11, #22272d 45%, #15181c); }
+.rack-wrap::before { left: 0; transform-origin: left center; transform: rotateY(90deg); }
+.rack-wrap::after { right: 0; transform-origin: right center; transform: rotateY(-90deg); }
+.rack::before { content: ""; position: absolute; left: 0; top: 0; width: 100%; height: 68px; border-radius: 3px;
+  pointer-events: none; transform-origin: center top; transform: rotateX(-90deg);
+  background: linear-gradient(to bottom, #3b4249, #1b1f24 60%, #101215); }
+.rack-hall.flat .rack-line { perspective: none; }
+.rack-hall.flat .rack { transform: none; }
+.rack-hall.flat .rack::before, .rack-hall.flat .rack-wrap::before, .rack-hall.flat .rack-wrap::after { display: none; }
 .rack-face, .device-face { width: 100%; height: auto; display: block; }
 .rack-live { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; }
 .rack-notes { margin: .4rem 0 0; padding-left: 1.1rem; line-height: 1.35; color: var(--muted); }
@@ -53,6 +79,13 @@
 .dev.p-on .led.pwr { fill: #3ade78; } .dev.p-on .led-strip { fill: #1f6b40; }
 .dev.p-off .led.pwr { fill: #22262c; }
 .dev.s-warn .led-strip { fill: #ffb224; } .dev.s-crit .led-strip { fill: #ff3a34; }
+
+/* the tooltip of a device: its words and its live values now (racks.js places it) */
+.rack-tip { position: fixed; z-index: 60; max-width: 22rem; padding: .5rem .7rem; border-radius: 8px;
+  background: rgba(16, 19, 23, .94); color: #e8edf1; border: 1px solid rgba(255, 255, 255, .12);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, .45); font-size: .8rem; line-height: 1.35; pointer-events: none; }
+.rack-tip b { display: block; margin-bottom: .2rem; }
+.rack-tip[hidden] { display: none; }
 
 /* the node's page: front and rear one over the other */
 .device-faces { display: grid; gap: .8rem; }

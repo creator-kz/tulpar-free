@@ -9,6 +9,10 @@ has a status strip at its left ear with the power light: its classes (``p-on``, 
 page without scripts; ``racks.js`` lays the living light over them on a canvas, by the ``data-*`` of each device
 (its box in the drawing's units). A device the caller may not see is a plate «занято».
 
+1.53.0: a drawing names the places of the live lights — a node's bays (``data-bay``), its ports (``data-port``, as
+many as the node has, FC ports as cages) and its fans (``data-fan``); the device's words add the live values (load,
+heat, ports with a link, a storage's working paths).
+
 No style attributes (the CSP forbids them): colours are gradients of the drawing (a rack is black steel in either
 theme) and classes of ``ui.css``. Every text from data is escaped here."""
 from __future__ import annotations
@@ -33,6 +37,7 @@ POWER = {"on": "включено", "off": "выключено", "unknown": "пи
 STATE = {"ok": "норма", "warn": "внимание", "crit": "авария", "unknown": "нет данных"}
 KIND = {"node": "узел", "switch": "коммутатор", "storage": "СХД", "power": "ИБП / питание", "other": "устройство"}
 SFP_WORDS = ("sfp", "qsfp", "cfp", "xfp", "osfp")
+MAX_PORTS = 16              # a node's ports drawn (``ozek.racks.MAX_PORTS``)
 
 
 def _prefix(*parts: str) -> str:
@@ -63,19 +68,47 @@ def _defs(p: str) -> str:
         "</defs>")
 
 
-def _words(d: dict, f: dict, st: dict) -> str:
+def _lasting(d: dict, f: dict) -> list[str]:
+    """The device's words that do not change while the page is open: its name, model and U first, then the similar
+    model, the rear view, the remarks."""
     t = d.get("type")
     model = f"{t['manufacturer']} {t['model']}" if t else i18n.t(KIND.get(d.get("kind"), "устройство"))
     span = f"U {d['u']}" if d["units"] == 1 else f"U {d['u']}–{d['top']}"
-    lines = [f"{d.get('name')} — {model} · {span}",
-             f"{i18n.t(POWER[st['power']])}, {i18n.t(STATE[st['state']])}"]
+    lines = [f"{d.get('name')} — {model} · {span}"]
     if f.get("similar"):
         similar = f["similar"]
         lines.append(i18n.t(f"похожая модель: {similar}"))
     if f.get("back"):
         lines.append(i18n.t("вид сзади"))
-    lines += [i18n.t(r) for r in d.get("remarks") or []]
+    return lines + [i18n.t(r) for r in d.get("remarks") or []]
+
+
+def _words(d: dict, f: dict, st: dict) -> str:
+    """All the device's words for its title (a page without scripts): the lasting ones with the live values put
+    after the first line."""
+    lasting = _lasting(d, f)
+    lines = [lasting[0], f"{i18n.t(POWER[st['power']])}, {i18n.t(STATE[st['state']])}", *_live_words(st),
+             *lasting[1:]]
     return "\n".join(lines)
+
+
+def _live_words(st: dict) -> list[str]:
+    """The live values of a device, those present: load, heat, ports with a link, a storage's working paths."""
+    out = []
+    if st.get("load") is not None:
+        n = round(st["load"])
+        out.append(i18n.t(f"нагрузка {n} %"))
+    if st.get("temp") is not None:
+        out.append(f"{round(st['temp'])} °C")
+    ports = st.get("ports") or []
+    if ports:
+        up, total = sum(1 for q in ports if q.get("link")), len(ports)
+        out.append(i18n.t(f"порты со связью: {up} из {total}"))
+    paths = st.get("paths") or []
+    if paths:
+        up, total = sum(int(q.get("usable") or 0) for q in paths), sum(int(q.get("total") or 0) for q in paths)
+        out.append(i18n.t(f"пути: {up} из {total} рабочих"))
+    return out
 
 
 # --- drawn devices --------------------------------------------------------------------------------------------------
@@ -101,8 +134,8 @@ def _node_front(p: str, d: dict, x: float, y: float, w: float, h: float) -> str:
     for r in range(units):
         for c in range(4):
             cx, cy = bx + c * bw, y + 3 + r * rh
-            out.append(f'<rect class="rk-bay" x="{_n(cx)}" y="{_n(cy)}" width="{_n(bw - 3)}" height="{_n(rh - 3)}" '
-                       'rx="1.5"/>')
+            out.append(f'<rect class="rk-bay" data-bay="{r * 4 + c}" x="{_n(cx)}" y="{_n(cy)}" width="{_n(bw - 3)}" '
+                       f'height="{_n(rh - 3)}" rx="1.5"/>')
             out.append(f'<rect class="rk-grip" x="{_n(cx + 4)}" y="{_n(cy + rh - 10)}" width="{_n(bw * .5)}" '
                        'height="3" rx="1"/>')
     vx = bx + 4 * bw + 6
@@ -113,21 +146,29 @@ def _node_front(p: str, d: dict, x: float, y: float, w: float, h: float) -> str:
     return "".join(out)
 
 
-def _node_rear(p: str, d: dict, x: float, y: float, w: float, h: float) -> str:
-    ports = min(sum(d.get("interfaces", {}).values()) or 4, 8)
+def _node_rear(p: str, d: dict, x: float, y: float, w: float, h: float, ports: list[str] | None = None) -> str:
+    """A server's rear: a vent, its ports (the kinds the node reports — ``eth`` or ``fc``, at most 16, two rows past
+    8; unknown — as many as its model has, 4 to 8) and two power supplies with their fans."""
+    kinds = list(ports or [])[:MAX_PORTS] or ["eth"] * min(sum(d.get("interfaces", {}).values()) or 4, 8)
     out = [f'<rect class="rk-body" x="{_n(x)}" y="{_n(y)}" width="{_n(w)}" height="{_n(h)}" rx="2" '
            f'fill="url(#{p}dark)"/>',
            f'<rect class="rk-vent" x="{_n(x + 8)}" y="{_n(y + 4)}" width="{_n(w * .28)}" height="{_n(h - 8)}" '
            f'fill="url(#{p}mesh)"/>']
     px = x + w * .32
-    for k in range(ports):
-        out.append(f'<rect class="rk-port" x="{_n(px + k * 17)}" y="{_n(y + h / 2 - 6)}" width="13" height="11" '
-                   'rx="1"/>')
+    rows = 2 if len(kinds) > 8 else 1
+    cols = math.ceil(len(kinds) / rows)
+    ph = 11.0 if rows == 1 else 10.0
+    y0 = y + h / 2 - (rows * ph + (rows - 1) * 3) / 2
+    for k, kind in enumerate(kinds):
+        col, row = (k % cols, k // cols)
+        cls = "rk-port sfp" if kind == "fc" else "rk-port"
+        out.append(f'<rect class="{cls}" data-port="{k}" x="{_n(px + col * 17)}" y="{_n(y0 + row * (ph + 3))}" '
+                   f'width="13" height="{_n(ph)}" rx="1"/>')
     for k in range(2):
         sx = x + w - 8 - (k + 1) * 62
         out.append(f'<rect class="rk-psu" x="{_n(sx)}" y="{_n(y + 3)}" width="58" height="{_n(min(h - 6, 34))}" '
                    'rx="2"/>'
-                   f'<circle class="rk-fan" cx="{_n(sx + 14)}" cy="{_n(y + 3 + min(h - 6, 34) / 2)}" '
+                   f'<circle class="rk-fan" data-fan="{k}" cx="{_n(sx + 14)}" cy="{_n(y + 3 + min(h - 6, 34) / 2)}" '
                    f'r="{_n(min(h - 6, 34) / 2 - 3)}"/>')
     return "".join(out)
 
@@ -253,12 +294,15 @@ def _device(p: str, d: dict, f: dict, st: dict | None, x: float, y: float, link:
     if photo and PHOTO_RE.fullmatch(photo):
         body = (f'<image href="{escape(photo)}" x="{_n(x)}" y="{_n(y)}" width="{_n(W)}" height="{_n(h)}" '
                 'preserveAspectRatio="none"/>')
+    elif kind == "node" and back:
+        body = _node_rear(p, d, x, y, W, h, [str(q.get("kind")) for q in state.get("ports") or []])
     else:
         body = DRAWN.get((kind, back), _plate)(p, d, x, y, W, h)
     sim = (f'<text class="rk-sim" x="{_n(x + W - 22)}" y="{_n(y + 12)}" text-anchor="end">≈</text>'
            if f.get("similar") else "")
     g = (f'<g class="{" ".join(cls)}" data-id="{escape(d["id"])}" data-x="{_n(x)}" data-y="{_n(y)}" '
-         f'data-w="{_n(W)}" data-h="{_n(h)}" data-power="{state["power"]}" data-state="{state["state"]}">'
+         f'data-w="{_n(W)}" data-h="{_n(h)}" data-power="{state["power"]}" data-state="{state["state"]}" '
+         f'data-words="{escape(chr(10).join(_lasting(d, f)))}">'
          f'<title>{escape(_words(d, f, state))}</title>{body}'
          f'<rect class="rk-gloss" x="{_n(x)}" y="{_n(y)}" width="{_n(W)}" height="{_n(h)}" fill="url(#{p}gloss)"/>'
          f'<rect class="led-strip" x="{_n(x + 3)}" y="{_n(y + 3)}" width="3.4" height="{_n(h - 6)}" rx="1.7"/>'

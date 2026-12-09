@@ -329,7 +329,10 @@ def resolve(seed_in: dict[str, Any], *, arch: str | None = None) -> Resolved:
     vm_storage = _resolve_vm_storage(comps, groups, drs, vdi, ctx)
     pools = _resolve_resource_pools(seed, topology, ctx)
     folders = _resolve_folders(seed, ctx)
-    racks, rack_errors = resolve_racks(seed, sites, nodes)     # 1.52.0: the site's racks («Стойки»)
+    # 1.52.0: the site's racks («Стойки»); 1.53.0: a storage names its LUNs — by the SAN's own normaliser
+    racks, rack_errors = resolve_racks(seed, sites, nodes, san_luns=storage["san"]["luns"],
+                                       normalize=getattr(ext.module("tulpar.san"), "normalize_wwid", None),
+                                       warnings=ctx.warnings)
     ctx.errors += rack_errors
     api = _resolve_api(seed.get("api") or {}, mgmt, ctx)
 

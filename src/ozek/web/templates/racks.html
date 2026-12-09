@@ -1,9 +1,9 @@
 {# SPDX-License-Identifier: BUSL-1.1 -#}
 {% extends "base.html" %}
 {% import "macros.html" as m %}
-{% block head %}<link rel="stylesheet" href="/ui/racks.css"><script src="/ui/racks.js" defer></script>{% endblock %}
+{% block head %}<link rel="stylesheet" href="/ui/racks.css"><script src="/ui/racks_math.js" defer></script><script src="/ui/racks.js" defer></script>{% endblock %}
 {% block content %}
-{{ m.header(_("Стойки"), _("Стойки площадки и устройства в них — фото из библиотеки устройств или рисунок, поверх — питание и состояние узлов. Наведите на устройство — его имя, модель и состояние; щёлкните узел — его оборудование."), help) }}
+{{ m.header(_("Стойки"), _("Стойки площадки и устройства в них — фото из библиотеки устройств или рисунок, поверх — живой слой: питание и состояние, связь и трафик портов, работа дисков, нагрузка и нагрев узлов, пути узлов к СХД. Наведите на устройство — его имя, модель и значения сейчас; щёлкните узел — его оборудование."), help) }}
 {% if api_note %}<div class="msg warn">{{ api_note|t }}</div>{% endif %}
 {% for w in warnings %}<div class="msg warn">{{ w|t }}</div>{% endfor %}
 {% if not sites %}
@@ -18,7 +18,8 @@
     <a href="/racks"{% if face == "front" %} class="on" aria-current="page"{% endif %}>{{ _("Спереди") }}</a>
     <a href="/racks?face=rear"{% if face == "rear" %} class="on" aria-current="page"{% endif %}>{{ _("Сзади") }}</a>
   </nav>
-  <span class="racks-legend small"><i class="lg p-on"></i>{{ _("в сети") }} <i class="lg p-off"></i>{{ _("не в сети") }} <i class="lg p-unknown"></i>{{ _("нет данных") }} <i class="lg s-warn"></i>{{ _("внимание") }} <i class="lg s-crit"></i>{{ _("авария") }}</span>
+  <span class="racks-legend small"><i class="lg p-on"></i>{{ _("в сети") }} <i class="lg p-off"></i>{{ _("не в сети") }} <i class="lg p-unknown"></i>{{ _("нет данных") }} <i class="lg s-warn"></i>{{ _("внимание") }} <i class="lg s-crit"></i>{{ _("авария") }} <i class="lg port"></i>{{ _("связь порта") }} <i class="lg disk"></i>{{ _("активность диска") }} <i class="lg heat"></i>{{ _("нагрев") }} <i class="lg path"></i>{{ _("пути к СХД") }}</span>
+  <button type="button" class="small" data-hall-flat aria-pressed="false">{{ _("Плоский вид") }}</button>
   <span class="small muted" data-live-note></span>
 </div>
 <div class="rack-hall" data-live-src="/racks/state" data-face="{{ face|data }}">
@@ -41,6 +42,8 @@
   {% endfor %}
 {% endfor %}
 </div>
+<div class="rack-tip" role="tooltip" hidden></div>
+<script type="application/json" id="racks-state">{{ state|tojson }}</script>
 <p class="small muted">{{ _("Изображения устройств — библиотека NetBox devicetype-library (CC0); товарные знаки принадлежат их владельцам.") }}{% if library.commit %} <span class="mono">{{ library.commit[:8]|data }}</span>{% endif %}</p>
 {% endif %}
 {% endblock %}

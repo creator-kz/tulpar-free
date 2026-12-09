@@ -127,21 +127,22 @@ async def _facade_of(request: web.Request, name: str, hw: dict | None, chassis_s
     body, _n = await apiclient.read(request, "/racks")
     device = next((d for r in body.get("items") or [] for d in r.get("devices") or []
                    if not d.get("hidden") and d.get("kind") == "node" and d.get("ref") == name), None)
-    live = device is not None
+    in_rack = device is not None
     if device is None:
         device = racks.node_device(name, devicetypes.load(), (hw or {}).get("system"))
     if device is None or not (device["faces"].get("front") or {}).get("photo"):
         return None
-    # a node whose report is fresh is on; its remarks are its state (the hall's live layer has more: its alerts)
+    # 1.53.0: the page asks for this node alone (``/racks/state?node=``) — in a rack or not, its id is node:<name>
+    device = dict(device, id=f"node:{name}")
+    # a node whose report is fresh is on; its remarks are its state — until the live layer answers
     st = {"power": "on" if chassis_state != "off" else "unknown",
           "state": {"ok": "ok", "warn": "warn"}.get(chassis_state, "unknown")}
-    if live:
-        try:
-            got, _n = await apiclient.read(request, "/racks/state")
-            st = (got.get("devices") or {}).get(device["id"]) or st
-        except apiclient.ApiProblem:
-            pass
-    return {"device": device, "state": st, "live": live}
+    try:
+        got, _n = await apiclient.read(request, "/racks/state", {"node": name})
+        st = (got.get("devices") or {}).get(device["id"]) or st
+    except apiclient.ApiProblem:
+        pass
+    return {"device": device, "state": st, "live": True, "in_rack": in_rack}
 
 
 def routes() -> list:

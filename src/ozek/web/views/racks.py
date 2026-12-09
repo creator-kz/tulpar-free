@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from aiohttp import web
 
-from ... import topology
+from ... import i18n, nodereports, topology
 from .. import access, apiclient, nodedata, render
 
 HELP = (
@@ -19,8 +19,14 @@ HELP = (
     "едет в пакете консоли. Нет фото у модели — фото похожей модели того же семейства (≈, «похожая модель» в "
     "подсказке); нет и такой — рисунок по виду устройства.\n"
     "Живой слой: светодиод питания — зелёный (узел в сети), тёмный (не в сети), серый (неизвестно); ореол — янтарный "
-    "(внимание) или красный (авария) по оповещениям узла. Коммутаторы, СХД и прочее консоль не ведёт: у них серый "
-    "светодиод. Данные обновляются раз в 5 секунд; при «уменьшении движения» в системе ореол не пульсирует."
+    "(внимание) или красный (авария) по оповещениям узла. Порты узла (сзади) — зелёные со связью, мерцают с трафиком "
+    "тем чаще, чем больше загружен канал; тёмные без связи, серые — неизвестно. Диски (спереди) — голубые, мерцают "
+    "при работе. Нагрузка узла — шкала из шести делений и скорость вентиляторов рисунка; нагрев от 70 °C — марево над "
+    "корпусом. СХД, у которой в seed названы LUN (luns), — по огоньку на узел: зелёный — все пути рабочие, янтарный — "
+    "часть потеряна, красный — у узла путей нет. Коммутаторы и прочее консоль не ведёт: у них серый светодиод.\n"
+    "Данные обновляются раз в 5 секунд; наведите на устройство — значения сейчас. «Плоский вид» убирает перспективу "
+    "зала (выбор запоминается в этом браузере). При «уменьшении движения» в системе ничего не мерцает и не движется — "
+    "значения видны ровным светом."
 )
 EXAMPLE = """racks:
   - name: A01
@@ -67,13 +73,21 @@ async def index(request: web.Request) -> web.Response:
 
 
 async def state(request: web.Request) -> web.Response:
-    """The live layer for ``racks.js``: the API's answer as it is."""
+    """The live layer for ``racks.js``: the API's answer as it is — of the racks, or of one node (``?node=``, its
+    page; a name that is no node's is «нет такого узла» here already)."""
+    no_store = {"Cache-Control": "no-store"}
+    node = request.query.get("node")
+    params = None
+    if node is not None:
+        if not nodereports.NODE_RE.fullmatch(node):
+            return web.json_response({"error": i18n.t("нет такого узла")}, status=404, headers=no_store)
+        params = {"node": node}
     try:
-        body, _n = await apiclient.read(request, "/racks/state")
+        body, _n = await apiclient.read(request, "/racks/state", params)
     except apiclient.ApiProblem as p:
         return web.json_response({"error": p.detail}, status=p.status if p.status in (403, 404) else 502,
-                                 headers={"Cache-Control": "no-store"})
-    return web.json_response(body, headers={"Cache-Control": "no-store"})
+                                 headers=no_store)
+    return web.json_response(body, headers=no_store)
 
 
 def routes() -> list:
