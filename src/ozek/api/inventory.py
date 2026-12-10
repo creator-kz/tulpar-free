@@ -56,6 +56,7 @@ class Inventory:
         self.folders: dict[int, dict] = {}
         self._rows: dict[str, list[dict]] = {k: [] for k in KINDS}
         self._orders: dict[str, dict] = {k: {} for k in KINDS}   # the lists' orderings of this snapshot
+        self._pages: dict[str, dict] = {k: {} for k in KINDS}    # its pages encoded for whoever sees all of a list
         self._kept: dict[str, dict] = {}            # cluster → {"at": last success, "rows": {kind: [...]}}
         self._nets: dict[str, tuple[float, list[dict]]] = {}
         self._quorate: dict[str, bool | None] = {}
@@ -74,6 +75,11 @@ class Inventory:
     def orders(self, kind: str) -> dict:
         """Where the orderings of ``rows(kind)`` are kept (``query.run``): replaced with the rows by a refresh."""
         return self._orders[kind]
+
+    def pages(self, kind: str) -> dict:
+        """Where the pages of ``rows(kind)`` encoded for whoever sees all of it are kept (``res_inventory``): replaced
+        with the rows by a refresh."""
+        return self._pages[kind]
 
     def age(self) -> float:
         return 0.0 if self._at is None else max(0.0, self.clock() - self._at)
@@ -129,6 +135,7 @@ class Inventory:
         cfg = self.model()
         if not cfg:
             self._rows, self._orders = {k: [] for k in KINDS}, {k: {} for k in KINDS}
+            self._pages = {k: {} for k in KINDS}
             self.errors = {"": "нет модели площадки (seed)"}
             self._at = now
             self._taken(seq)
@@ -179,6 +186,7 @@ class Inventory:
         if digest != self._digest:
             self._digest, self.version = digest, self.version + 1
         self._rows, self._orders, self.errors, self._at = out, {k: {} for k in KINDS}, errors, now
+        self._pages = {k: {} for k in KINDS}
         self._taken(seq)
 
     # -- rows -----------------------------------------------------------------------------------------------------

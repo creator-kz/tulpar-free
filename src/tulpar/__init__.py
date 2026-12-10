@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: BUSL-1.1
 """Tulpar — automated Proxmox VE (KVM) platform appliance."""
-__version__ = "1.53.0"
+__version__ = "1.54.0"
 VENDOR = "/usr/lib/tulpar/vendor"
 
 

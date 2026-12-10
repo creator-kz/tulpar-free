@@ -22,6 +22,7 @@ import functools
 import ipaddress
 import logging
 import os
+import platform
 import re
 import socket
 import tempfile
@@ -43,7 +44,7 @@ from tulpar.config import (
     strict_validator,
     summarize,
 )
-from tulpar.config.resolve import SLOT_SPAN
+from tulpar.config.resolve import ARCH_MAP, SLOT_SPAN
 from tulpar.lifecycle import COMPONENTS, ORDER
 from tulpar.web import app as core
 
@@ -54,6 +55,8 @@ log = logging.getLogger("ozek.web")
 
 INTERFACES = Path("/etc/network/interfaces")
 RESOLV = Path("/etc/resolv.conf")
+# the local repository of an offline installation image (the package tulpar-repo): what an offline site installs from
+OFFLINE_REPO = Path("/usr/share/tulpar/repo")
 DRAFT_NAME = "site.draft.yaml"
 DEFAULT_TZ = "Asia/Almaty"
 MAX_NODES = 120  # = nodes.maxItems of the seed schema (1…120 nodes over 1…3 sites, docs/STAGE1.md)
@@ -775,6 +778,14 @@ def _apply1(seed: dict, raw: dict, _info: dict) -> dict[str, str]:
     mode = raw.get("mode", "")
     if mode not in {m[0] for m in MODES}:
         e["mode"] = "Выберите режим установки пакетов."
+    elif mode == "offline":
+        # «auto» (the schema's default) and no value are this node's own architecture, as the resolver takes them
+        arch = _s((seed.get("site") or {}).get("arch") if isinstance(seed.get("site"), dict) else "")
+        arch = ARCH_MAP.get(platform.machine(), "amd64") if arch in ("", "auto") else arch
+        if not (OFFLINE_REPO / arch / "InRelease").is_file():
+            e["mode"] = ("На этом узле нет локального репозитория пакетов (пакет tulpar-repo офлайн-образа установки): "
+                         "в режиме offline развёртывание не поставит пакеты. Установите узлы с офлайн-образа или "
+                         "выберите режим online.")
     repo = raw.get("repository", "")
     if repo not in {r[0] for r in REPOS}:
         e["repository"] = "Выберите репозиторий."

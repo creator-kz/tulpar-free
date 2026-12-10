@@ -301,10 +301,20 @@ def etag(body: bytes) -> str:
     return f'W/"{hashlib.sha256(body).hexdigest()[:32]}"'
 
 
+def encode(body: dict) -> tuple[bytes, str]:
+    """The answer's bytes (JSON) and their ETag."""
+    raw = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return raw, etag(raw)
+
+
 def respond(request: web.Request, body: dict, *, status: int = 200) -> web.Response:
     """The answer as JSON with its ETag; 304 to a request that has it already."""
-    raw = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    tag = etag(raw)
+    raw, tag = encode(body)
+    return respond_raw(request, raw, tag, status=status)
+
+
+def respond_raw(request: web.Request, raw: bytes, tag: str, *, status: int = 200) -> web.Response:
+    """An answer encoded before (``encode``) — a page kept with its snapshot — with its ETag; 304 as ``respond``."""
     headers = {"ETag": tag, "Cache-Control": "private, no-cache"}
     asked = request.headers.get("If-None-Match", "")
     if asked and tag in [x.strip() for x in asked.split(",")]:

@@ -38,6 +38,26 @@
         fail_msg: "На {{ inventory_hostname }} меньше 8 ГБ свободно в /"
         quiet: true
 
+    # an offline site takes its packages from the local repository of the installation image (the package tulpar-repo
+    # of an image built with --offline): without it the base step fails in apt with «does not have a Release file»
+    # (the real-software lab, job 322)
+    - name: "Preflight | offline: the local repository of the installation image"
+      ansible.builtin.stat:
+        path: "/usr/share/tulpar/repo/{{ tulpar.site.arch }}/InRelease"
+      register: preflight_repo
+      when: tulpar.site.mode == 'offline'
+
+    - name: "Preflight | offline: the local repository is there"
+      ansible.builtin.assert:
+        that: [preflight_repo.stat.exists]
+        fail_msg: >-
+          Узел {{ inventory_hostname }}: площадка в режиме offline, а локального репозитория пакетов на узле нет
+          (/usr/share/tulpar/repo/{{ tulpar.site.arch }} — пакет tulpar-repo офлайн-образа установки). Установите
+          узел с офлайн-образа или переведите площадку в режим online (site.mode: online в seed, шаг «Площадка»
+          мастера развёртывания).
+        quiet: true
+      when: tulpar.site.mode == 'offline'
+
     - name: Preflight | clock offset
       ansible.builtin.command: chronyc -c tracking
       register: preflight_chrony

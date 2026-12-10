@@ -14,6 +14,8 @@ from .ops import operation
 from .problems import Problem
 from .query import Field, Spec
 
+PAGES_KEPT = 32                 # the pages of one list kept with a snapshot of the inventory (whoever sees all of it)
+PAGES_BYTES = 32 << 20          # and their bytes at most: the oldest go first; a page over a quarter of it is not kept
 PRIVILEGE = {"site": "site.read", "cluster": "cluster.read", "node": "node.read", "vm": "vm.read",
              "container": "container.read", "storage": "storage.read", "network": "network.read"}
 _S, _I, _F, _B, _L = "str", "int", "float", "bool", "list"
@@ -78,7 +80,9 @@ async def _inventory(request: web.Request, call):
 def warnings(kind: str, call, inv, rows: list[dict]) -> list[str]:
     """The clusters not answering, named only to a caller who may see something in them: the list's privilege at
     «/», at the cluster or below it, at a site it spans — or an object of it in the list (a folder's, a tag's). The
-    model missing — to everyone."""
+    model missing — to everyone. No cluster with an error — no walk over the rows (each page asked it of them all)."""
+    if not inv.errors:
+        return []
     priv = PRIVILEGE[kind]
     shown = {r.get("cluster") for r in rows} if kind != "cluster" else {r["id"] for r in rows}
     out = []
@@ -93,15 +97,32 @@ def warnings(kind: str, call, inv, rows: list[dict]) -> list[str]:
     return out
 
 
+def _page_key(q: query.Query) -> tuple:
+    return (q.qhash, q.limit, q.fields, repr(q.after))
+
+
 def _list(kind: str):
     async def handler(request: web.Request, call) -> web.Response:
         q = query.parse(SPECS[kind], request.query)
         inv = await _inventory(request, call)
         rows = visible(kind, call, inv)
-        # the orderings kept with the snapshot serve only who sees all of it: a narrower right orders its own part
-        body = query.run(q, rows, orders=inv.orders(kind) if rows is inv.rows(kind) else None)
-        body["warnings"] = warnings(kind, call, inv, rows)
-        resp = query.respond(request, body)
+        # the orderings and the pages kept with the snapshot serve only who sees all of it (the same rows, the same
+        # warnings): a narrower right orders and encodes its own part. A page kept is the same bytes for the next
+        # walker — under load the event loop encoded the same pages for every walker (the lab's API load, 1.53.0)
+        whole = rows is inv.rows(kind)
+        kept = inv.pages(kind) if whole else None
+        key = _page_key(q)
+        hit = kept.get(key) if kept is not None else None
+        if hit is None:
+            body = query.run(q, rows, orders=inv.orders(kind) if whole else None)
+            body["warnings"] = warnings(kind, call, inv, rows)
+            hit = query.encode(body)
+            if kept is not None and len(hit[0]) <= PAGES_BYTES // 4:
+                while kept and (len(kept) >= PAGES_KEPT or
+                                sum(len(raw) for raw, _tag in kept.values()) + len(hit[0]) > PAGES_BYTES):
+                    kept.pop(next(iter(kept)))                    # the oldest
+                kept[key] = hit
+        resp = query.respond_raw(request, *hit)
         resp.headers["X-Tulpar-Inventory-Age"] = str(int(inv.age()))
         return resp
     return handler
