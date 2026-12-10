@@ -3,7 +3,7 @@ Business Source License 1.1
 Parameters
 
 Licensor:             the owner of Tulpar VE (Tulpar authors)
-Licensed Work:        Tulpar VE 1.54.0, the open core (the free edition): the files of this tree
+Licensed Work:        Tulpar VE 1.55.0, the open core (the free edition): the files of this tree
                       marked SPDX-License-Identifier: BUSL-1.1
 Additional Use Grant: You may make production use of the Licensed Work on sites of no more than 6 installed
                       physical CPU sockets in total (all the nodes of all the clusters the console manages).
