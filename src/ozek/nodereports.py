@@ -1458,6 +1458,9 @@ def _integrity_summary(doc: dict, now: float) -> dict:
     out["problems"] = [str(p) for p in (doc.get("problems") or [])]
     for k in ("delivery", "build", "lab", "release", "checked"):
         out[k] = doc.get(k)
+    # 1.56.3: the guests' firmware the base system updated and the brand did not follow (tulpar.fwbrand «stale»)
+    fw = doc.get("vm_firmware") if isinstance(doc.get("vm_firmware"), dict) else {}
+    out["vm_firmware_stale"] = sorted(str(rel) for rel, v in (fw.get("firmware") or {}).items() if v == "stale")
     return out
 
 

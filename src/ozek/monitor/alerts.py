@@ -164,6 +164,13 @@ RULES: list[dict] = [
                     "же выпуска из его файла (ISO выпуска, зеркало обновлений консоли), посторонний файл удаляют. "
                     "Проверка на узле — tulpar verify.",
      "settings": []},
+    # 1.56.3: the base system updated the guests' firmware and the brand did not follow (tulpar.fwbrand «stale»)
+    {"id": "vm_firmware_stale", "title": "Прошивка ВМ устарела", "severity": "warning", "severities": ["warning"],
+     "description": "Платформа обновила прошивку ВМ (UEFI), а логотип Tulpar на неё не нанесён: ВМ загружаются с "
+                    "прежней прошивкой, без исправлений обновления. Обычно пакет узла наносит логотип сам сразу "
+                    "после обновления. В сообщении — узел и файлы прошивки; выполните на узле tulpar firmware brand "
+                    "(проверка — tulpar firmware status). Работающие ВМ получат прошивку при следующем включении.",
+     "settings": []},
 ]
 # stage 5: the security journal and its forwarding (ozek.security)
 RULES += [
@@ -309,7 +316,7 @@ FORWARD_FAIL_S = 600
 NODE_RULES = {"san_path_degraded": "san", "san_boot_not_multipath": "san", "fc_port_down": "san",
               "hw_missing_driver": "hardware", "hw_firmware_error": "hardware", "tuning_pending": "tuning",
               "fabric_tunnel_down": "fabric", "fabric_bgp_down": "fabric", "fabric_vni_missing": "fabric",
-              "integrity_broken": "integrity"}
+              "integrity_broken": "integrity", "vm_firmware_stale": "integrity"}
 FC_HISTORY_S = 90 * 86400
 SINCE_LOOKBACK_S = 7 * 86400   # how far back «с …» of the fabric alerts is searched in the raw samples
 
@@ -854,7 +861,8 @@ def _model_nodes(snap: dict) -> set[str] | None:
 
 def _key_node(key: str) -> str:
     """Node of a node-report alert key: ``san:<node>``, ``san:<node>:boot``, ``fc:<node>:<host>``, ``hw:<node>``,
-    ``hw:<node>:firmware``, ``tuning:<node>``, ``sdn:<node>:wg|bgp|vni`` (fabric — component SDN)."""
+    ``hw:<node>:firmware``, ``tuning:<node>``, ``sdn:<node>:wg|bgp|vni`` (fabric — component SDN),
+    ``integrity:<node>[:<file>]``, ``vmfirmware:<node>``."""
     parts = key.split(":")
     return parts[1] if len(parts) > 1 else ""
 
@@ -903,6 +911,7 @@ def _node_reports(ev: Evaluation, store, nr: Any, th: dict, now: float, firing: 
                 _fabric_rules(ev, store, node, fab, th, now)
             if fresh["integrity"]:
                 _integrity_rules(ev, node, n["integrity"])
+                _vm_firmware_rules(ev, node, n["integrity"])
     for (rule, key) in firing:
         if rule not in NODE_RULES or (rule.startswith("hw_") and not hw_on):  # switched off: resolve
             continue
@@ -937,6 +946,16 @@ def _integrity_rules(ev: Evaluation, node: str, doc: dict) -> None:
         hint = remedy(p, doc.get("release"))
         ev.add("integrity_broken", f"integrity:{node}:{path}", "critical",
                f"Целостность пакета нарушена на узле {node}: {path}. {hint}")
+
+
+def _vm_firmware_rules(ev: Evaluation, node: str, doc: dict) -> None:
+    """vm_firmware_stale: one warning a node whose guests' firmware the base system updated without the brand
+    following. A report with nothing stale adds no key, so the alert resolves."""
+    stale = doc.get("vm_firmware_stale") or []
+    if stale:
+        ev.add("vm_firmware_stale", f"vmfirmware:{node}", "warning",
+               f"Прошивка ВМ на узле {node} устарела ({', '.join(stale)}): платформа обновила её, а логотип Tulpar "
+               f"не нанесён — ВМ загружаются с прежней прошивкой. Выполните на узле tulpar firmware brand.")
 
 
 def _san_rules(ev: Evaluation, store, node: str, s: dict, c: dict, san_s: float, now: float, firing: dict) -> None:

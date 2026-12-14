@@ -106,6 +106,26 @@ def _installed_build(sysroot: str | os.PathLike = "/") -> str | None:
     return None
 
 
+def vm_firmware(sysroot: str | os.PathLike = "/") -> dict | None:
+    """What the guests boot with (tulpar.fwbrand.status; 1.56.3): «stale» — the base system updated its firmware and
+    the brand was not made again, the guests boot the older one — is an alert of the console. None on a node without
+    the guests' firmware or when it cannot be read. Read every run, unlike the package hash: the base system's update
+    may come any time, and the four images and their originals unpack in about a second of CPU."""
+    try:
+        from . import fwbrand
+    except ImportError:
+        return None
+    root = Path(sysroot)
+    fw_dir = root / str(fwbrand.FW_DIR).lstrip("/")
+    if not fw_dir.is_dir():
+        return None
+    state = fwbrand._state_path() if root == Path("/") else root / "var/lib/tulpar/fwbrand.json"
+    try:
+        return fwbrand.status(fw_dir=fw_dir, splash=root / str(fwbrand.SPLASH).lstrip("/"), state=state)
+    except OSError:
+        return None
+
+
 def default_collectors(sysroot: str | os.PathLike = "/", run: Any = None,
                        prior: Callable[[str], dict | None] | None = None) -> dict[str, Collector]:
     """kind → collector(node, now, done) where ``done`` holds the documents collected so far (tuning reuses the
@@ -148,18 +168,21 @@ def default_collectors(sysroot: str | os.PathLike = "/", run: Any = None,
         return mod.report(node, now, run, sysroot=Path(sysroot))
 
     def integrity(node: str, now: int, _done: dict) -> dict:
+        fw = vm_firmware(sysroot)                             # every run: the base system's update may come any time
         prev = prior("integrity") if prior else None
         if prev and prev.get("checked") is not None and 0 <= now - int(prev["checked"]) < INTEGRITY_REFRESH_S:
             build = _installed_build(sysroot)
             if build is None or build == prev.get("build"):   # nothing reinstalled: reuse the verdict, do not hash
-                return {**prev, "collected": now}             # keep ``checked`` (verdict age), refresh ``collected``
+                # keep ``checked`` (verdict age), refresh ``collected``
+                return {**prev, "collected": now, "vm_firmware": fw}
         guard = ext.module("tulpar._guard")                   # closed module, reached by name — may be absent (source)
         if guard is None:
             return {**envelope(node, now), "ok": None, "problems": [], "delivery": None, "build": None,
-                    "lab": False, "checked": now}
+                    "lab": False, "checked": now, "vm_firmware": fw}
         rep = guard.verify_all(str(sysroot))                  # hashes every listed file — the costly path
         return {**envelope(node, now), "ok": rep["ok"], "problems": rep["problems"], "delivery": rep.get("delivery"),
-                "build": rep.get("build"), "lab": rep.get("lab"), "release": rep.get("release"), "checked": now}
+                "build": rep.get("build"), "lab": rep.get("lab"), "release": rep.get("release"), "checked": now,
+                "vm_firmware": fw}
 
     out: dict[str, Collector] = {"hardware": hardware, "integrity": integrity}
     # the reports of the closed modules: only where they are installed (docs/STAGE17.md §4)

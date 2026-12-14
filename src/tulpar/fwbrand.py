@@ -12,6 +12,7 @@ system's logo (said). The firmware of confidential guests (SEV, TDX) is left as 
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import lzma
@@ -189,12 +190,27 @@ def _dxe(image: bytes | bytearray) -> tuple[dict, dict, int, bytes, int]:
     raise BrandError("в прошивке нет LogoDxe с пакетом изображений")
 
 
+def _readable(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """1.56.3: a file cut short (a full disk, a copy broken off) or damaged makes the parser read past its end or into
+    nonsense (IndexError, struct.error, ValueError of a GUID) — a refusal like any unknown layout, never a crash: the
+    brand leaves it as it is and goes on to the others, the status says «unknown», the node report keeps its verdict."""
+    @functools.wraps(fn)
+    def readable(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return fn(*args, **kwargs)
+        except (IndexError, ValueError, struct.error):
+            raise BrandError("файл прошивки обрезан или повреждён (не читается как образ OVMF)") from None
+    return readable
+
+
+@_readable
 def ovmf_logo(image: bytes | bytearray) -> Logo:
     """The logo OVMF ``image`` shows."""
     _f, _s, _d, raw, pkg = _dxe(image)
     return _logo_at(raw, pkg)[0]
 
 
+@_readable
 def patch_ovmf(image: bytes | bytearray, logo: Logo) -> bytes:
     """``image`` with ``logo`` instead of its own (same length); :class:`BrandError` — the layout is not known."""
     if (logo.width, logo.height, len(logo.pixels), len(logo.palette)) != (WIDTH, HEIGHT, WIDTH * HEIGHT, 768):

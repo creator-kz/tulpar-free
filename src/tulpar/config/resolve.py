@@ -1876,7 +1876,7 @@ VDI_WAKE_DEFAULTS: dict[str, Any] = {"port": 9, "wait_s": 90}
 # a station never is the console's own host: «any address» and loopback in every spelling
 VDI_LOCAL_ADDRESSES = frozenset({"localhost", "::1", "::", "0.0.0.0"})  # noqa: S104  # nosec B104 - compared, never bound
 VDI_POLICY_DEFAULTS: dict[str, Any] = {"reserve_min": 10, "logoff_grace_s": 120, "logoff_after_disconnect_min": 60,
-                                       "interval_s": 20, "concurrency": 4}
+                                       "interval_s": 20, "concurrency": 4, "ready_wait_min": 15}
 # ports of the controller's own services: the SPICE gateway must not take them
 VDI_PORTS_TAKEN = PROVISION_PORTS_TAKEN | {8090}
 
