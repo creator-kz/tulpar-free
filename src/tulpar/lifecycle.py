@@ -485,20 +485,34 @@ class Lifecycle:
         return restored + done
 
     @staticmethod
-    def _with(seed: dict, name: str, enabled: bool, params: dict | None = None) -> dict:
+    def _with(seed: dict, name: str, enabled: bool | None, params: dict | None = None) -> dict:
+        """``seed`` with ``params`` of the component ``name`` and its flag ``enabled`` — ``None``: the flag as the seed
+        has it, absent if absent (1.56.6: a flag the seed does not set takes the resolver's default — on for node
+        tuning, on for the cluster of several nodes)."""
         s = copy.deepcopy(seed)
-        comps = s.setdefault("components", {})
-        comp = comps.setdefault(name, {})
         if params:
             section = COMPONENTS.get(name, {}).get("section")
-            target = comp
             if section:  # parameters of san/tuning live in their own top-level section (storage, tuning)
                 if not isinstance(s.get(section), dict):
                     s[section] = {}
                 target = s[section]
+            else:
+                target = s.setdefault("components", {}).setdefault(name, {})
             target.update({k: v for k, v in params.items() if k != "enabled"})
-        comp["enabled"] = enabled
+        if enabled is not None:
+            s.setdefault("components", {}).setdefault(name, {})["enabled"] = enabled
         return s
+
+    def _keep_asked(self, name: str, params: dict) -> None:
+        """The parameters of an enable or reapply go into the seed when its run starts, the component's flag as it is
+        (1.56.6). The flag changes only when the run succeeds, as before; the parameters were kept only then too, and
+        a run that failed lost what was asked: the console's form, the API's read and «Повторное применение» gave the
+        seed's — for a component never deployed, the defaults (the stand, 14.12: a Kubernetes cluster without GitLab
+        and Harbor failed in an add-on, and the retry deployed both)."""
+        seed = self._seed()
+        asked = self._with(seed, name, None, params)
+        if asked != seed:
+            self._write_seed(asked)
 
     # -- planning (no side effects) -----------------------------------------
     def plan(self, name: str, action: str, *, params: dict | None = None, mode: str = "disable") -> dict:
@@ -592,6 +606,8 @@ class Lifecycle:
         self.audit(user, f"{action}-start", name, job=ctx.id, mode=mode if action == "disable" else None)
         run_pb = playbook_runner or runner.run_playbook
         try:
+            if params is not None and action in ("enable", "reapply"):
+                self._keep_asked(name, params)
             if name == "migrator":
                 ctx.progress(50, phase=meta["title"])
                 if action == "disable":
