@@ -167,8 +167,9 @@ RULES: list[dict] = [
     # 1.56.3: the base system updated the guests' firmware and the brand did not follow (tulpar.fwbrand «stale»)
     {"id": "vm_firmware_stale", "title": "Прошивка ВМ устарела", "severity": "warning", "severities": ["warning"],
      "description": "Платформа обновила прошивку ВМ (UEFI), а логотип Tulpar на неё не нанесён: ВМ загружаются с "
-                    "прежней прошивкой, без исправлений обновления. Обычно пакет узла наносит логотип сам сразу "
-                    "после обновления. В сообщении — узел и файлы прошивки; выполните на узле tulpar firmware brand "
+                    "прежней прошивкой, без исправлений обновления. Обычно пакет узла наносит логотип сам в конце "
+                    "того же запуска обновления, поэтому оповещение поднимается, только если прошивка устарела "
+                    "дольше 10 минут. В сообщении — узел и файлы прошивки; выполните на узле tulpar firmware brand "
                     "(проверка — tulpar firmware status). Работающие ВМ получат прошивку при следующем включении.",
      "settings": []},
 ]
@@ -318,6 +319,7 @@ NODE_RULES = {"san_path_degraded": "san", "san_boot_not_multipath": "san", "fc_p
               "fabric_tunnel_down": "fabric", "fabric_bgp_down": "fabric", "fabric_vni_missing": "fabric",
               "integrity_broken": "integrity", "vm_firmware_stale": "integrity"}
 FC_HISTORY_S = 90 * 86400
+FW_STALE_HOLD_S = 600       # vm_firmware_stale: the brand follows the base system's update in the same apt run
 SINCE_LOOKBACK_S = 7 * 86400   # how far back «с …» of the fabric alerts is searched in the raw samples
 
 
@@ -911,7 +913,7 @@ def _node_reports(ev: Evaluation, store, nr: Any, th: dict, now: float, firing: 
                 _fabric_rules(ev, store, node, fab, th, now)
             if fresh["integrity"]:
                 _integrity_rules(ev, node, n["integrity"])
-                _vm_firmware_rules(ev, node, n["integrity"])
+                _vm_firmware_rules(ev, node, n["integrity"], now)
     for (rule, key) in firing:
         if rule not in NODE_RULES or (rule.startswith("hw_") and not hw_on):  # switched off: resolve
             continue
@@ -948,11 +950,14 @@ def _integrity_rules(ev: Evaluation, node: str, doc: dict) -> None:
                f"Целостность пакета нарушена на узле {node}: {path}. {hint}")
 
 
-def _vm_firmware_rules(ev: Evaluation, node: str, doc: dict) -> None:
+def _vm_firmware_rules(ev: Evaluation, node: str, doc: dict, now: float) -> None:
     """vm_firmware_stale: one warning a node whose guests' firmware the base system updated without the brand
-    following. A report with nothing stale adds no key, so the alert resolves."""
+    following. A report with nothing stale adds no key, so the alert resolves. 1.56.5: only after FW_STALE_HOLD_S
+    since the node first saw it — the package's trigger brands an update at the end of the same apt run, a report taken
+    in between is no alert (a node before 1.56.5 does not say since when: its report counts at once)."""
     stale = doc.get("vm_firmware_stale") or []
-    if stale:
+    since = doc.get("vm_firmware_stale_since")
+    if stale and (since is None or now - float(since) >= FW_STALE_HOLD_S):
         ev.add("vm_firmware_stale", f"vmfirmware:{node}", "warning",
                f"Прошивка ВМ на узле {node} устарела ({', '.join(stale)}): платформа обновила её, а логотип Tulpar "
                f"не нанесён — ВМ загружаются с прежней прошивкой. Выполните на узле tulpar firmware brand.")

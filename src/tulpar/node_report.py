@@ -28,6 +28,7 @@ fetches remote clusters with ``ssh root@<head> tulpar node-report --dump``::
 from __future__ import annotations
 
 import copy
+import hashlib
 import importlib
 import json
 import os
@@ -106,11 +107,31 @@ def _installed_build(sysroot: str | os.PathLike = "/") -> str | None:
     return None
 
 
-def vm_firmware(sysroot: str | os.PathLike = "/") -> dict | None:
+def _fw_files(fw_dir: Path, splash: Path, state: Path) -> str:
+    """What the firmware's status is read from — each image and its original, the splash and its original, the
+    brand's state — as one digest of (name, size, time, inode): dpkg and the brand replace files by a rename."""
+    from . import fwbrand
+    paths = [fw_dir / rel for rel in fwbrand.IMAGES] + [fwbrand._aside(fw_dir / rel) for rel in fwbrand.IMAGES]
+    seen = []
+    for p in [*paths, splash, fwbrand._aside(splash), state]:
+        try:
+            st = p.stat()
+            seen.append([p.name, st.st_size, st.st_mtime_ns, st.st_ino])
+        except OSError:
+            seen.append([p.name, None])
+    return hashlib.sha256(json.dumps(seen).encode()).hexdigest()
+
+
+def vm_firmware(sysroot: str | os.PathLike = "/", prior: dict | None = None, now: int | None = None) -> dict | None:
     """What the guests boot with (tulpar.fwbrand.status; 1.56.3): «stale» — the base system updated its firmware and
     the brand was not made again, the guests boot the older one — is an alert of the console. None on a node without
     the guests' firmware or when it cannot be read. Read every run, unlike the package hash: the base system's update
-    may come any time, and the four images and their originals unpack in about a second of CPU."""
+    may come any time.
+
+    1.56.5: the status unpacks four images and their originals (about a second of CPU), so the last run's status
+    (``prior``) is kept while the files it was read from are the same (``files``). ``stale_since`` — when this node
+    first saw the stale firmware: the console waits ten minutes before its alert, as the package's trigger brands an
+    update at the end of the same apt run."""
     try:
         from . import fwbrand
     except ImportError:
@@ -120,10 +141,19 @@ def vm_firmware(sysroot: str | os.PathLike = "/") -> dict | None:
     if not fw_dir.is_dir():
         return None
     state = fwbrand._state_path() if root == Path("/") else root / "var/lib/tulpar/fwbrand.json"
+    splash = root / str(fwbrand.SPLASH).lstrip("/")
+    files = _fw_files(fw_dir, splash, state)
+    prior = prior if isinstance(prior, dict) else None
+    if prior and prior.get("files") == files and isinstance(prior.get("firmware"), dict):
+        return prior                                     # the same files: the same status, nothing unpacked
     try:
-        return fwbrand.status(fw_dir=fw_dir, splash=root / str(fwbrand.SPLASH).lstrip("/"), state=state)
+        got = fwbrand.status(fw_dir=fw_dir, splash=splash, state=state)
     except OSError:
         return None
+    got["files"] = files
+    if any(v == "stale" for v in got["firmware"].values()):
+        got["stale_since"] = (prior or {}).get("stale_since") or now
+    return got
 
 
 def default_collectors(sysroot: str | os.PathLike = "/", run: Any = None,
@@ -168,8 +198,9 @@ def default_collectors(sysroot: str | os.PathLike = "/", run: Any = None,
         return mod.report(node, now, run, sysroot=Path(sysroot))
 
     def integrity(node: str, now: int, _done: dict) -> dict:
-        fw = vm_firmware(sysroot)                             # every run: the base system's update may come any time
         prev = prior("integrity") if prior else None
+        # every run: the base system's update may come any time (the status read again only when its files change)
+        fw = vm_firmware(sysroot, (prev or {}).get("vm_firmware"), now)
         if prev and prev.get("checked") is not None and 0 <= now - int(prev["checked"]) < INTEGRITY_REFRESH_S:
             build = _installed_build(sysroot)
             if build is None or build == prev.get("build"):   # nothing reinstalled: reuse the verdict, do not hash
