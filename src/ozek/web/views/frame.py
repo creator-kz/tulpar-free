@@ -302,7 +302,8 @@ async def path_json(request: web.Request) -> web.Response:
 def recent(request: web.Request) -> dict:
     """The panel at the bottom: the console's jobs of the last hour and the active alerts the session may see —
     titles in the person's language. Never fails: a page is drawn without it rather than not at all."""
-    out: dict[str, Any] = {"tasks": [], "alarms": [], "ts": int(time.time())}
+    out: dict[str, Any] = {"tasks": [], "alarms": [], "ts": int(time.time()),
+                           "alarms_total": 0, "alarms_crit": 0, "alarms_pill": i18n._("Оповещений нет")}
     try:
         if _opens(request, "/jobs"):
             since = time.time() - RECENT_S
@@ -316,8 +317,14 @@ def recent(request: web.Request) -> dict:
                                      "progress": round(float(j.get("progress") or 0) * 100),
                                      "user": j.get("user") or "", "started": j.get("started") or j.get("created"),
                                      "url": f"/jobs/{j['id']}"})
-        for a in sorted(data.active_alerts(request), key=lambda a: (a.get("severity") != "critical",
-                                                                     -float(a.get("since") or 0)))[:RECENT_MAX]:
+        active = data.active_alerts(request)
+        # the number of all of them, the header's too (the list stops at RECENT_MAX; the stand, 11.12.2026)
+        out["alarms_total"] = len(active)
+        out["alarms_crit"] = sum(1 for a in active if a.get("severity") == "critical")
+        if active:
+            out["alarms_pill"] = i18n._("Оповещения: {n}", n=len(active))
+        for a in sorted(active, key=lambda a: (a.get("severity") != "critical",
+                                               -float(a.get("since") or 0)))[:RECENT_MAX]:
             out["alarms"].append({"title": i18n.t(str(a.get("title") or a.get("key") or "")),
                                   "severity": a.get("severity") or "warning",
                                   "state": "crit" if a.get("severity") == "critical" else "warn",

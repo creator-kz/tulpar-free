@@ -106,13 +106,22 @@ def _disarm() -> None:
     _run(["systemctl", "stop", f"{UNIT}.timer"], timeout=30)
 
 
+def _body(lines: list[str]) -> list[str]:
+    """The file without its header: the comments and blank lines it begins with. The base system's API writes its
+    own header (the investor film's stand, 11.12.2026: its name in the job's log, ten lines that change nothing)."""
+    i = 0
+    while i < len(lines) and (not lines[i].strip() or lines[i].lstrip().startswith("#")):
+        i += 1
+    return lines[i:]
+
+
 def status() -> dict[str, Any]:
     pending = _pending()
     diff = ""
     if pending.exists():
         old = IFACES.read_text("utf-8").splitlines(keepends=True) if IFACES.exists() else []
         new = pending.read_text("utf-8").splitlines(keepends=True)
-        diff = "".join(difflib.unified_diff(old, new, str(IFACES), str(pending)))
+        diff = "".join(difflib.unified_diff(_body(old), _body(new), str(IFACES), str(pending)))
     backups = sorted(p.name.split(".")[0] for p in STATE.glob("*.interfaces")) if STATE.is_dir() else []
     return {"pending": pending.exists(), "diff": diff[-60000:], "armed": armed(), "last": _last(),
             "backups": backups[-KEEP:]}

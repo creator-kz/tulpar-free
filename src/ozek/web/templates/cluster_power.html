@@ -1,0 +1,71 @@
+{# SPDX-License-Identifier: BUSL-1.1 -#}
+{# «Питание» of a cluster (1.56.0): the plan of a whole power-off and its form, the run's steps and log, its actions. -#}
+{% extends "base.html" %}
+{% import "macros.html" as m %}
+{% block content %}
+{{ m.header(_("Кластер {cluster}", cluster=cl.name), _("Выключение кластера целиком по порядку и его запуск: HA, гости, Ceph, узлы, узел консоли последним — и обратно."), actions="cluster:" ~ cl.name) }}
+{% with ccluster=cl.name %}{% include "parts/cluster_tabs.html" %}{% endwith %}
+{% if error %}<div class="msg warn">{{ error|t }}</div>{% endif %}
+{% if st.other %}<div class="msg info">{{ _("Открыт прогон кластера {cluster}: кластеры выключаются по одному.", cluster=st.other.cluster) }}</div>{% endif %}
+{% if run %}
+<div class="card" data-power-run="{{ run.state|data }}">
+  <h2>{{ _("Прогон") }} <span class="badge {{ kinds.get(run.state, 'muted')|data }}">{{ words.get(run.state, run.state)|t }}</span>{% if run.state in ("running", "starting") and not run.runner %} <span class="badge warn">{{ _("служба прогона не работает") }}</span>{% endif %}</h2>
+  {% if run.error %}<div class="msg err">{{ run.error|t }}</div>{% endif %}
+  <div class="steps" aria-label="{{ _('Шаги прогона') }}">{% for s in steps %}{% if s.state == "failed" %}<span class="badge err">{{ s.title|t }}</span>{% elif s.state == "stopped" %}<span class="badge warn">{{ s.title|t }}</span>{% else %}<span class="{{ {'done': 'done', 'current': 'cur'}.get(s.state, '')|data }}">{{ s.title|t }}</span>{% endif %}{% endfor %}</div>
+  <p class="small muted">{{ _("Выключение начато {when}, срок выключения гостя — {t} с.", when=run.started|ts, t=run.guest_timeout) }}{% if run.start_at %} {{ _("Запуск начат {when}.", when=run.start_at|ts) }}{% endif %}{% if run.health %} {{ _("Ceph: {health}.", health=run.health) }}{% endif %}</p>
+  {% if run.state == "off" %}<p>{{ _("Узлы кластера выключены. Включите их (кнопкой питания или через BMC) и запустите кластер: прогон дождётся узлов и кворума, вернёт Ceph, HA и гостей, которые работали.") }}{% if run.controller_in %} {{ _("Узел консоли выключается последним: после его включения запуск начнётся сам.") }}{% endif %}</p>{% endif %}
+  {% set may_off, may_on = can("cluster.power.shutdown", cl.name), can("cluster.power.start", cl.name) %}
+  <div class="row">
+  {% if run.state in ("off", "failed", "cancelled") and may_on %}
+  <form method="post" action="/clusters/{{ cl.name|data }}/power/start">{{ m.csrf_field(csrf) }}
+    <button class="primary">{{ _("Запустить кластер") }}</button></form>
+  {% endif %}
+  {% if run.state == "starting" and not run.runner and may_on %}
+  <form method="post" action="/clusters/{{ cl.name|data }}/power/start">{{ m.csrf_field(csrf) }}
+    <button>{{ _("Продолжить запуск") }}</button></form>
+  {% endif %}
+  {% if run.mode == "shutdown" and may_off and (run.state == "failed" or (run.state == "running" and not run.runner) or (run.state == "off" and run.controller_in)) %}
+  <form method="post" action="/clusters/{{ cl.name|data }}/power/shutdown">{{ m.csrf_field(csrf) }}
+    <input type="hidden" name="guest_timeout" value="{{ run.guest_timeout|data }}">
+    <input type="text" name="confirm" placeholder="{{ _('введите {name}', name=cl.name) }}" size="12" data-match="{{ cl.name|data }}" data-match-target="cp-again" autocomplete="off" aria-label="{{ _('Имя кластера') }}">
+    <button class="danger" id="cp-again">{{ _("Продолжить выключение") }}</button></form>
+  {% endif %}
+  {% if cancellable and may_off %}
+  <form method="post" action="/clusters/{{ cl.name|data }}/power/cancel">{{ m.csrf_field(csrf) }}
+    <button>{{ _("Остановить выключение") }}</button></form>
+  {% endif %}
+  </div>
+</div>
+<div class="card"><h2>{{ _("Журнал прогона") }}</h2>
+{% if log %}<div class="tablewrap"><table>
+  <tr><th>{{ _("Время") }}</th><th>{{ _("Событие") }}</th></tr>
+  {% for e in log %}<tr><td class="small mono">{{ e.ts|ts }}</td><td>{{ e.text|t }}</td></tr>{% endfor %}
+</table></div>{% else %}{{ m.empty(_("Записей нет.")) }}{% endif %}
+</div>
+{% endif %}
+{% if plan and (not run or run.state == "done") %}
+<div class="card" data-power-plan>
+  <h2>{{ _("Выключить кластер") }}</h2>
+  <ul>
+    <li>{{ _("Узлы: {nodes}.", nodes=plan.members|map("data")|join(", ")) }}{% if plan.offline %} {{ _("Не в сети: {nodes}.", nodes=plan.offline|map("data")|join(", ")) }}{% endif %}</li>
+    <li>{{ _("Работающих ВМ и контейнеров: {n}, из них под HA: {ha} — их остановит HA, остальные выключит прогон в обратном порядке запуска.", n=plan.guests|length, ha=plan.guests|selectattr("ha")|list|length) }}</li>
+    <li>{% if plan.ceph %}{{ _("Ceph: на время выключения ставятся флаги noout, norebalance, norecover, nobackfill.") }}{% if plan.flags_set %} {{ _("Уже стоят (их оставит): {flags}.", flags=plan.flags_set|join(", ")) }}{% endif %}{% else %}{{ _("Ceph в кластере нет.") }}{% endif %}</li>
+    <li>{% if plan.controller_in %}{{ _("Узел консоли {node} в этом кластере: он выключается последним, а после его включения запуск начнётся сам.", node=plan.controller) }}{% else %}{{ _("Узел консоли не в этом кластере: запуск — кнопкой на этой странице, когда узлы будут включены.") }}{% endif %}</li>
+  </ul>
+  {% for w in plan.warnings %}<div class="msg warn">{{ w|t }}</div>{% endfor %}
+  {% for r in plan.refused %}<div class="msg err">{{ r|t }}</div>{% endfor %}
+  {% if plan.guests %}<details><summary>{{ _("Работающие гости") }}</summary><div class="tablewrap"><table>
+    <tr><th>{{ _("ВМ") }}</th><th>{{ _("Узел") }}</th><th>{{ _("HA") }}</th></tr>
+    {% for g in plan.guests %}<tr><td>{{ g.vmid }} {{ g.name|data }}</td><td>{{ g.node|data }}</td><td>{{ _("да") if g.ha else "—" }}</td></tr>{% endfor %}
+  </table></div></details>{% endif %}
+  {% if not plan.refused and can("cluster.power.shutdown", cl.name) %}
+  <form method="post" action="/clusters/{{ cl.name|data }}/power/shutdown" class="stack">{{ m.csrf_field(csrf) }}
+    <label>{{ _("Срок выключения гостя, с (потом — остановка)") }} <input type="number" name="guest_timeout" min="{{ t_min }}" max="{{ t_max }}" value="{{ t_default }}" required></label>
+    <label>{{ _("Введите имя кластера, чтобы подтвердить") }} <input type="text" name="confirm" placeholder="{{ _('введите {name}', name=cl.name) }}" size="12" data-match="{{ cl.name|data }}" data-match-target="cp-off" autocomplete="off"></label>
+    <button class="danger" id="cp-off">{{ _("Выключить кластер") }}</button>
+  </form>
+  {% endif %}
+</div>
+{% elif st.plan_error and (not run or run.state == "done") %}<div class="msg warn">{{ _("План не получен: {why}", why=st.plan_error) }}</div>
+{% endif %}
+{% endblock %}

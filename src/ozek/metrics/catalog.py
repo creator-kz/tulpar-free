@@ -150,7 +150,8 @@ NODE_TABLES: tuple[Table, ...] = (
                  'rate(pve_system_netout{{node="{node}",object=~"qemu|lxc"}}[5m]))', "B/s"),
     ), group="ВМ"),
     Table("smart", "Диски: SMART и NVMe", "disk", (
-        ("Исправен", 'smartmon_device_smart_healthy{{node="{node}"}}', "bool"),
+        ("Исправен", 'smartmon_device_smart_healthy{{node="{node}"}} and on (node, disk) '   # no SMART: no value
+                     'smartmon_device_smart_available{{node="{node}"}} == 1', "bool"),
         ("Переназначено секторов", 'smartmon_reallocated_sector_ct_raw_value{{node="{node}"}}', ""),
         ("Ожидают переназначения", 'smartmon_current_pending_sector_raw_value{{node="{node}"}}', ""),
         ("Температура", 'smartmon_temperature_celsius_raw_value{{node="{node}"}}', "°C"),
@@ -329,7 +330,8 @@ RULES: tuple[Rule, ...] = (
          f'rate(node_disk_writes_completed_total{{{NODE_DISKS}}}[5m]), 0.01) > 0.1', "warning", 600,
          "metrics:{node}:{device}", "диск {device} узла {node}: задержка операции {value}", "s",
          "Проверьте SMART, путь к СХД (multipath), нагрузку ВМ на этот диск."),
-    Rule("metrics_smart_failed", "SMART: диск неисправен", 'smartmon_device_smart_healthy == 0', "critical", 0,
+    Rule("metrics_smart_failed", "SMART: диск неисправен",   # a disk without SMART (VM, RAID volume) is no failed disk
+         'smartmon_device_smart_healthy == 0 and on (node, disk) smartmon_device_smart_available == 1', "critical", 0,
          "metrics:{node}:{disk}", "узел {node}: диск {disk} не проходит самодиагностику SMART", "",
          "Замените диск; для Ceph — выведите OSD (ceph osd out) до замены."),
     Rule("metrics_smart_sectors", "SMART: растёт число переназначенных секторов",

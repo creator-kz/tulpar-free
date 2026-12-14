@@ -300,6 +300,12 @@ _BACKUP_RE = re.compile(r"(?:^|[/:])vzdump-(qemu|lxc|openvz)-(\d+)-(\d{4})_(\d{2
                         r"\.([\w.]+)$")
 
 
+def _guest_notes(v: Any) -> str:
+    """A guest's notes without the mark of the request that made it («Idempotency-Key: …», ozek.guests.lifecycle)."""
+    from ..guests.lifecycle import unmarked
+    return unmarked(None if isinstance(v, jinja2.Undefined) else v)
+
+
 def volume_label(v: Any) -> str:
     """A backup file of the cluster (``pbs:backup/vzdump-qemu-101-2026_11_01-02_00_00.vma.zst``) as people read it:
     ``pbs: резервная копия ВМ 101 от 2026-11-01 02:00:00 (vma.zst)``; other volumes as they are."""
@@ -466,6 +472,7 @@ def setup(app: web.Application) -> jinja2.Environment:
         volume_confirm=volume_confirm,
         archives=_archives,
         tagclass=_tagclass,
+        notes=_guest_notes,
     )
     # pages rendered without a session context (error pages) show the full menu; page() passes the real «can»
     # a page of a closed module is offered only where the module is installed (docs/STAGE17.md §4)

@@ -37,7 +37,7 @@
   {% if SVC %}<a class="other-console" href="{{ console_base|data }}/" target="_blank" rel="noopener" data-notab>{{ _("Консоль управления") }} ↗</a>{% endif %}
   {% if user and guide_href %}<a class="guide-help" href="{{ guide_href|data }}" title="{{ _('Руководство администратора: эта страница') }}" aria-label="{{ _('Руководство администратора: эта страница') }}"{% if SVC %} target="_blank" rel="noopener" data-notab{% endif %}>?</a>{% endif %}
   {% if user and can("view") and not SVC %}<a class="ask-ai" href="/ai/chat?from={{ ((path or '/')|urlencode)|data }}" title="{{ _('Спросить ИИ о платформе — с учётом этой страницы') }}">{{ _("Спросить ИИ") }}</a>{% endif %}
-  {% if not SVC %}<a class="alerts-pill {{ ('crit' if chrome.alerts_crit else ('warn' if chrome.alerts else 'ok'))|data }}" href="/alerts" title="{{ _('Активные оповещения') }}">{{ _("Оповещений нет") if not chrome.alerts else _("Оповещения: {n}", n=chrome.alerts) }}</a>{% endif %}
+  {% if not SVC %}<a class="alerts-pill {{ ('crit' if chrome.alerts_crit else ('warn' if chrome.alerts else 'ok'))|data }}" href="/alerts" title="{{ _('Активные оповещения') }}" data-count="alerts-pill">{{ _("Оповещений нет") if not chrome.alerts else _("Оповещения: {n}", n=chrome.alerts) }}</a>{% endif %}
   {% include "usermenu.html" %}
 </header>
 <div class="layout">
@@ -47,7 +47,7 @@
   {% for id, label, url in items %}
   {% if id == 'service' %}{% if is_admin %}<a href="{{ svc_base|data }}/" target="_blank" rel="noopener" data-notab>{{ _(label) }} ↗</a>{% endif %}
   {% elif (id != 'migration' or chrome.migrator) and (id != 'wizard' or not chrome.deployed) and can(nav_priv.get(id, 'view')) and (id not in nav_root or can_root(nav_priv.get(id, 'view'))) %}
-  <a href="{{ url|data }}"{% if id == active %} class="active" aria-current="page"{% endif %}>{{ _(label) }}{% if id == 'alerts' and chrome.alerts %} <b class="cnt {{ ('crit' if chrome.alerts_crit else 'warn')|data }}">{{ chrome.alerts }}</b>{% endif %}</a>
+  <a href="{{ url|data }}"{% if id == active %} class="active" aria-current="page"{% endif %}>{{ _(label) }}{% if id == 'alerts' %} <b class="cnt {{ ('crit' if chrome.alerts_crit else 'warn')|data }}" data-count="alerts-menu"{% if not chrome.alerts %} hidden{% endif %}>{{ chrome.alerts or 0 }}</b>{% endif %}</a>
   {% endif %}
   {% endfor %}
 {% endfor %}
@@ -65,6 +65,7 @@
 {% if crumbs %}<nav class="crumbs" aria-label="{{ _('Путь') }}">{% for c in crumbs %}{% if not loop.first %}<span class="sep" aria-hidden="true">›</span>{% endif %}{% if c.href and not loop.last %}<a href="{{ c.href|data }}">{{ c.label }}</a>{% else %}<span{% if loop.last %} aria-current="page"{% endif %}>{{ c.label }}</span>{% endif %}{% endfor %}</nav>{% endif %}
 {% if chrome.licence and not SVC %}<a class="msg {{ chrome.licence.kind|data }} licence-banner" href="/licence" role="status">{{ chrome.licence.text|t }}</a>{% endif %}
 {% if chrome.integrity %}<a class="msg {{ chrome.integrity.kind|data }} integrity-banner" href="/about" role="alert">{{ chrome.integrity.text|t }}</a>{% endif %}
+{% if chrome.power and not SVC %}<a class="msg {{ chrome.power.kind|data }} power-banner" href="{{ chrome.power.href|data }}" role="status">{{ chrome.power.text|t }}</a>{% endif %}
 {% for kind, text in flash %}<div class="msg {{ kind|data }}" role="status" data-flash>{{ text|t }}</div>{% endfor %}
 {% block content %}{% endblock %}
 </main>

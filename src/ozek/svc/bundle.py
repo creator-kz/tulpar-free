@@ -32,7 +32,8 @@ KEEP = 3
 MAX_LOG = 32 * 1024 * 1024            # a log's last 32 MiB
 MAX_JOB_LOG = 2 * 1024 * 1024
 NAME_RE = re.compile(r"tulpar-support-[a-z0-9-]{1,64}-\d{8}-\d{6}\.tar\.gz(\.sha256)?")
-CONTROLLER_UNITS = ("ozek", "ozek-service", "ozek-monitor", "ozek-ai", "ozek-update-resume", "ozek-api",
+CONTROLLER_UNITS = ("ozek", "ozek-service", "ozek-monitor", "ozek-ai", "ozek-update-resume", "ozek-power-resume",
+                    "ozek-api",
                     "tulpar-metrics-agent",
                     "tulpar-vmauth", "tulpar-node-report", "tulpar-dcui", "tulpar-autodeploy", "pvedaemon",
                     "pve-cluster", "corosync", "chrony")

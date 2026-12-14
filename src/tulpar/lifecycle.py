@@ -590,7 +590,7 @@ class Lifecycle:
                 if not pb:
                     raise LifecycleError(f"для «{meta['title']}» действие {action} не предусмотрено", code="invalid")
                 sec = secrets if secrets is not None else _site_secrets(p["config"])
-                with tempfile.TemporaryDirectory(prefix="tulpar-lc-") as td:
+                with runner.run_dir("tulpar-lc-") as td:
                     files = runner.write_workdir(p["config"], sec, Path(td), local_controller=True)
                     (Path(td) / "tmp").mkdir(exist_ok=True)
                     steps = ["10-evi-base.yml", pb] if action in ("enable", "reapply") and not meta.get("core") \
@@ -653,7 +653,7 @@ class Lifecycle:
         run_pb = playbook_runner or runner.run_playbook
         sec = secrets if secrets is not None else _site_secrets(config)
         try:
-            with tempfile.TemporaryDirectory(prefix="tulpar-ds-") as td:
+            with runner.run_dir("tulpar-ds-") as td:
                 files = runner.write_workdir(config, sec, Path(td), local_controller=True)
                 (Path(td) / "tmp").mkdir(exist_ok=True)
                 pb = "85-dataservices.yml" if action == "deploy" else "remove/85-dataservices.yml"

@@ -5,7 +5,7 @@
 <section class="recent" id="recent" aria-label="{{ _('Недавние задачи и оповещения') }}">
   <div class="recent-bar">
     <button type="button" class="recent-tab" id="recent-tab-tasks" aria-controls="recent-tasks" aria-selected="true"><svg class="ico" aria-hidden="true"><use href="/ui/icons.svg#task"></use></svg>{{ _("Недавние задачи") }} <b class="cnt" data-count="tasks">{{ rec.tasks|length }}</b></button>
-    <button type="button" class="recent-tab" id="recent-tab-alarms" aria-controls="recent-alarms" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="/ui/icons.svg#alarm"></use></svg>{{ _("Оповещения") }} <b class="cnt{% if rec.alarms %} {{ ('crit' if rec.alarms|selectattr('state', 'equalto', 'crit')|list else 'warn')|data }}{% endif %}" data-count="alarms">{{ rec.alarms|length }}</b></button>
+    <button type="button" class="recent-tab" id="recent-tab-alarms" aria-controls="recent-alarms" aria-selected="false"><svg class="ico" aria-hidden="true"><use href="/ui/icons.svg#alarm"></use></svg>{{ _("Оповещения") }} <b class="cnt{% if rec.alarms_total %} {{ ('crit' if rec.alarms_crit else 'warn')|data }}{% endif %}" data-count="alarms">{{ rec.alarms_total }}</b></button>
     <span class="spacer"></span>
     <button type="button" class="recent-toggle link" aria-controls="recent-body" aria-expanded="true" title="{{ _('Свернуть или развернуть панель') }}">{{ _("Свернуть") }}</button>
   </div>

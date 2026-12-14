@@ -64,6 +64,7 @@ MODULES = [
     "frame",            # 1.18.0: the tree, the panel of recent tasks and alarms, search, «Действия» (STAGE18 §3)
     "moved",            # 1.18.0: ПСИ, «Обновления», «О продукте» — in the service console (STAGE18 §6)
     "objects",          # 1.18.0: the pages of a cluster and of a site (STAGE18 §3)
+    "clusterpower",     # 1.56.0: «Питание» of a cluster — its power-off and start in order
     "controllers",      # 1.20.0: the multi-controller (STAGE20 §6)
     "iac_mirror",       # 1.31.0: the Terraform/OpenTofu provider's mirror (STAGE31)
 ]

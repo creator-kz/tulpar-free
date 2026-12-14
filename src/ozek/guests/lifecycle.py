@@ -39,6 +39,15 @@ def marked(description: str | None, key: str | None) -> str | None:
     return (base + "\n\n" if base else "") + KEY_LINE + key
 
 
+def unmarked(description: str | None) -> str:
+    """A guest's notes as a person reads them: without the line of the request that made it (:func:`marked`)."""
+    text = str(description or "").rstrip()
+    head, _sep, last = text.rpartition("\n")
+    if last.startswith(KEY_LINE):
+        return head.rstrip()
+    return text
+
+
 async def find_repeat(api: Any, name: str, key: str) -> dict | None:
     """A guest of the cluster named ``name`` whose notes end with ``key`` — made by an earlier call under the key."""
     try:

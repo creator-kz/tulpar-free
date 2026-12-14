@@ -34,7 +34,7 @@
     {% if may_folder and folders %}<details class="inline-details"><summary>{{ _("Переместить") }}</summary><form method="post" action="{{ base|data }}/folder" class="inline-form">{{ m.csrf_field(csrf) }}<select name="folder" aria-label="{{ _('папка') }}"><option value="">{{ _("вне папок") }}</option>{% for f in folders %}<option value="{{ f.id|data }}"{% if f.id == folder %} selected{% endif %}>{{ f.path }}</option>{% endfor %}</select><button class="small">{{ _("Переместить") }}</button></form></details>{% endif %}</td></tr>
   <tr><th>{{ _("Автозапуск") }}</th><td>{{ _("да") if conf.onboot else _("нет") }}{% if conf.protection %}{{ _(", защита от удаления") }}{% endif %}</td></tr>
 </table>
-{% if conf.description %}<h3>{{ _("Описание") }}</h3><pre class="log">{{ conf.description|data }}</pre>{% endif %}
+{% set notes = conf.description|notes %}{% if notes %}<h3>{{ _("Описание") }}</h3><pre class="log">{{ notes|data }}</pre>{% endif %}
 </div>
 <div class="card"><h2>{{ _("Последние задачи") }}</h2>
 {% if tasks %}<table class="small"><tbody>{% for t in tasks %}<tr><td class="nowrap">{{ t.starttime|ts }}</td><td><a href="/tasks/{{ cluster|data }}/{{ t.node|data }}/{{ t.upid|urlencode|data }}">{{ t.type|task }}</a></td><td>{{ t.user }}</td><td>{% if not t.endtime %}{{ m.badge("running") }}{% elif t.status == "OK" %}{{ m.badge("succeeded", "OK") }}{% else %}<span class="badge crit">{{ t.status }}</span>{% endif %}</td></tr>{% endfor %}</tbody></table>
@@ -175,7 +175,7 @@
     <label class="inline-chk"><input type="checkbox" name="onboot" value="1"{% if conf.onboot %} checked{% endif %}> {{ _("запускать при старте узла") }}</label>
     <label class="inline-chk"><input type="checkbox" name="protection" value="1"{% if conf.protection %} checked{% endif %}> {{ _("защита от удаления") }}</label>
     {% if kind == "qemu" %}<label class="inline-chk"><input type="checkbox" name="agent" value="1"{% if conf.agent and "1" in (conf.agent|string)[:9] %} checked{% endif %}> {{ _("гостевой агент QEMU") }}</label>{% endif %}</div>
-  <div class="field"><label for="o_desc">{{ _("Описание") }}</label><textarea id="o_desc" name="description" rows="4">{{ (conf.description or "")|data }}</textarea></div>
+  <div class="field"><label for="o_desc">{{ _("Описание") }}</label><textarea id="o_desc" name="description" rows="4">{{ conf.description|notes|data }}</textarea></div>
   <div class="actions"><button class="primary">{{ _("Сохранить") }}</button></div>
 </form></div>
 

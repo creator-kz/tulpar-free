@@ -477,11 +477,25 @@
     }
     const nt = panel.querySelector('[data-count="tasks"]');
     if (nt) nt.textContent = String((d.tasks || []).length);
+    // all active alerts, not the list's length (it stops at 20); the header's and the menu's counts follow
+    const total = typeof d.alarms_total === "number" ? d.alarms_total : (d.alarms || []).length;
+    const crit = typeof d.alarms_crit === "number" ? d.alarms_crit > 0
+      : (d.alarms || []).some(function (a) { return a.state === "crit"; });
     const na = panel.querySelector('[data-count="alarms"]');
     if (na) {
-      const crit = (d.alarms || []).some(function (a) { return a.state === "crit"; });
-      na.textContent = String((d.alarms || []).length);
-      na.className = "cnt" + ((d.alarms || []).length ? (crit ? " crit" : " warn") : "");
+      na.textContent = String(total);
+      na.className = "cnt" + (total ? (crit ? " crit" : " warn") : "");
+    }
+    const pill = document.querySelector('[data-count="alerts-pill"]');
+    if (pill && typeof d.alarms_pill === "string") {
+      pill.textContent = d.alarms_pill;
+      pill.className = "alerts-pill " + (crit ? "crit" : (total ? "warn" : "ok"));
+    }
+    const menu = document.querySelector('[data-count="alerts-menu"]');
+    if (menu) {
+      menu.textContent = String(total);
+      menu.hidden = !total;
+      menu.className = "cnt " + (crit ? "crit" : "warn");
     }
   }
   setInterval(function () {

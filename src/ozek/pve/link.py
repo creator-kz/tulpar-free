@@ -23,6 +23,8 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
+from tulpar import hostns
+
 SOCK_DIR = Path("/run/ozek-link")
 LOCAL_API = ("127.0.0.1", 85)
 MAX_BODY = 32 * 1024 * 1024
@@ -150,12 +152,15 @@ class LinkTransport:
         name = f"pveupload-{os.urandom(16).hex()}"
         if node == self.local:
             dst = self.upload_dir / name
-            fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            # the console runs with PrivateTmp=yes: the file goes in through PID 1's root, so that the node's API
+            # service finds it in the host's /var/tmp (tulpar.hostns; the stand, 11.12.2026)
+            real = hostns.path(dst)
+            fd = os.open(real, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             try:
                 with os.fdopen(fd, "wb") as out, open(path, "rb") as src:
                     shutil.copyfileobj(src, out, 1 << 20)
             except BaseException:
-                dst.unlink(missing_ok=True)
+                real.unlink(missing_ok=True)
                 raise
             return str(dst)
         remote = f"{UPLOAD_DIR}/{name}"
@@ -180,7 +185,7 @@ class LinkTransport:
             return
         try:
             if node == self.local:
-                Path(staged).unlink(missing_ok=True)
+                hostns.path(staged).unlink(missing_ok=True)
             else:
                 subprocess.run(self._ssh(node, f"rm -f {shlex.quote(staged)}"), capture_output=True,  # nosec B603
                                timeout=60, check=False)

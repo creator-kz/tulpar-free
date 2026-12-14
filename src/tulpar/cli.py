@@ -224,6 +224,38 @@ def cmd_verify(a) -> int:
     return 1
 
 
+FIRMWARE_STATES = {"tulpar": "логотип Tulpar", "base": "логотип платформы",
+                   "stale": "устарела: обновление прошивки платформы ждёт логотипа — выполните «tulpar firmware brand»",
+                   "unknown": "прошивка неизвестного устройства: логотип платформы", "absent": "не установлена"}
+
+
+def cmd_firmware(a) -> int:
+    """Заставка прошивки ВМ (1.56.0): логотип Tulpar вместо логотипа платформы в OVMF (UEFI) и заставка SeaBIOS.
+    Пакет tulpar делает это сам (postinst и триггер обновлений прошивки); команда — для проверки и ручного запуска."""
+    from . import fwbrand
+    try:
+        if a.action == "brand":
+            for line in fwbrand.brand():
+                print(line)
+            return 0
+        if a.action == "unbrand":
+            fwbrand.unbrand()
+            print("прошивка ВМ и заставка — файлы платформы")
+            return 0
+        st = fwbrand.status()
+    except (fwbrand.BrandError, OSError) as exc:
+        print(f"tulpar firmware: {exc}", file=sys.stderr)
+        return 1
+    stale = any(v == "stale" for v in st["firmware"].values())
+    if a.json:
+        print(json.dumps(st, ensure_ascii=False))
+        return 1 if stale else 0
+    for rel, v in st["firmware"].items():
+        print(f"{rel:30} {FIRMWARE_STATES.get(v, v)}")
+    print(f"{'bootsplash.jpg':30} {FIRMWARE_STATES.get(st['splash'], st['splash'])}")
+    return 1 if stale else 0
+
+
 def cmd_web(a) -> int:
     """Compatibility: the web console is Ozek (package ozek, service ozek)."""
     try:
@@ -264,8 +296,7 @@ def cmd_finalize(a) -> int:
     sec = _site_secrets(r.config)
 
     def job(ctx):
-        import tempfile
-        with tempfile.TemporaryDirectory(prefix="tulpar-fin-") as td:
+        with runner.run_dir("tulpar-fin-") as td:
             files = runner.write_workdir(r.config, sec, Path(td))
             rc, _ = runner.run_playbook(ctx, files, "95-finalize.yml", secrets=sec)
             if rc:
@@ -502,6 +533,11 @@ def build_parser() -> argparse.ArgumentParser:
                                        "2 — перечня нет)")
     sp.add_argument("--json", action="store_true", help="вывести отчёт в JSON")
     sp.set_defaults(func=cmd_verify)
+    sp = sub.add_parser("firmware", help="заставка прошивки ВМ: логотип Tulpar (brand), файлы платформы "
+                                         "(unbrand), состояние (status; 1 — обновление ждёт логотипа)")
+    sp.add_argument("action", choices=["brand", "unbrand", "status"])
+    sp.add_argument("--json", action="store_true", help="состояние в JSON")
+    sp.set_defaults(func=cmd_firmware)
     sp = sub.add_parser("node-add", help="подключить узел: установить ключ контроллера по паролю root")
     sp.add_argument("ip")
     sp.add_argument("--fingerprint", help="отпечаток ключа SSH узла (строка «SSH ED25519» на его экране); без него "

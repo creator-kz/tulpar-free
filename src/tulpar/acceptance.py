@@ -18,7 +18,6 @@ import html
 import json
 import os
 import re
-import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -154,7 +153,7 @@ def run(ctx, *, seed_path: str | os.PathLike = "/etc/tulpar/site.yaml", user: st
         rep["licence"] = mark
     total_steps = len(targets) + 4 * len(cycle or [])
     step = 0
-    with tempfile.TemporaryDirectory(prefix="tulpar-acc-") as td:
+    with runner.run_dir("tulpar-acc-") as td:
         files = runner.write_workdir(cfg, sec, Path(td), local_controller=True)
         (Path(td) / "tmp").mkdir(exist_ok=True)
         try:

@@ -42,7 +42,9 @@ from ..pve import PveApiError
 from ..security import rbac
 
 CLUSTER_RE = re.compile(r"^[a-z][a-z0-9-]{0,14}$")
-VOLID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,99}:[A-Za-z0-9_./+-]{1,250}$")
+# a volume: its storage, a colon, its name — a copy on EVI Backup Server names its time with colons
+# (pbs:backup/vm/101/2026-12-11T03:49:07Z); the volume is then looked up in its storage's list
+VOLID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,99}:[A-Za-z0-9_./:+-]{1,250}$")
 URL_RE = re.compile(r"^https?://[^\s\"'<>]{3,2000}$")
 SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,199}$")
@@ -55,6 +57,7 @@ CHUNK = 1 << 20
 ROOM_EVERY = 256 << 20            # the controller's free space is looked at again after each such part of an upload
 _BACKUP_RE = re.compile(r"(?:^|[/:])vzdump-(qemu|lxc|openvz)-(\d+)-(\d{4})_(\d{2})_(\d{2})-(\d{2})_(\d{2})_(\d{2})"
                         r"\.([\w.]+)$")
+_PBS_BACKUP_RE = re.compile(r":backup/(?:vm|ct|host)/[^/]+/(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)$")
 
 
 def fmt_bytes(v: Any) -> str:
@@ -68,6 +71,9 @@ def confirm_word(volid: Any) -> str:
     m = _BACKUP_RE.search(s)
     if m:
         return f"{m.group(3)}-{m.group(4)}-{m.group(5)} {m.group(6)}:{m.group(7)}"
+    m = _PBS_BACKUP_RE.search(s)
+    if m:                                       # a copy on EVI Backup Server: its time as the volume names it
+        return m.group(1)
     return s.split("/")[-1].split(":")[-1]
 
 

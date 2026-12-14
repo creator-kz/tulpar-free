@@ -39,6 +39,8 @@ PRIVILEGES: dict[str, tuple[str, str]] = {
                                "сеть узлов (мосты, агрегаты, VLAN, MTU) с автоматическим откатом"),
     "ha.manage": ("Высокая доступность", "группы доступности, правила HA, обслуживание узлов"),
     "node.power": ("Питание узлов", "перезагрузка и выключение узлов EVI"),
+    # 1.56.0: a whole cluster powered off in order and started again
+    "cluster.power": ("Питание кластеров", "выключение кластера целиком по порядку и его запуск"),
     "k8s.manage": ("Kubernetes", "создание, размер и удаление кластера Kubernetes"),
     "k8s.ingress": ("Ingress", "маршруты и middleware Traefik"),
     "components.manage": ("Компоненты", "включение, повторное применение, отключение и удаление компонентов"),
@@ -109,6 +111,7 @@ OPERATIONS: dict[str, str] = {
     # components and their jobs
     **{f"storage.content.{a}": "storage.manage" for a in ("delete", "download", "upload")},
     **{f"node.power.{a}": "node.power" for a in ("reboot", "shutdown")},
+    **{f"cluster.power.{a}": "cluster.power" for a in ("shutdown", "start")},      # 1.56.0
     "task.stop": "vm.power",
     **{f"network.sdn.{a}": "network.manage" for a in ("zone", "vnet", "subnet", "apply")},
     "components.run": "components.manage",
@@ -160,6 +163,8 @@ PLATFORM_OPS: dict[str, str] = {
     # 1.31.0 (IaC)
     "pool.write": "pool.write", "pool.members": "pool.members",
     "inventory.folder": "inventory.folder", "inventory.tag": "inventory.tag", "network.ipam": "network.ipam",
+    # 1.56.0: a whole cluster's power
+    "cluster.shutdown": "cluster.power.shutdown", "cluster.start": "cluster.power.start",
 }
 OPERATION_TITLES: dict[str, tuple[str, str]] = {
     "site.read": ("Чтение площадок", "площадки и их кластеры"),
@@ -205,6 +210,9 @@ OPERATION_TITLES: dict[str, tuple[str, str]] = {
     "storage.content.upload": ("Загрузка файлов в хранилища", "образы ISO, шаблоны контейнеров и образы дисков"),
     "node.power.reboot": ("Перезагрузка узлов", "перезагрузка узлов EVI с проверкой кворума и работающих ВМ"),
     "node.power.shutdown": ("Выключение узлов", "выключение узлов EVI с проверкой кворума и работающих ВМ"),
+    "cluster.power.shutdown": ("Выключение кластеров", "выключение кластера целиком по порядку: HA, гости, Ceph, узлы, "
+                                                      "узел консоли последним; остановка выключения"),
+    "cluster.power.start": ("Запуск кластеров", "запуск кластера, выключенного консолью: узлы, Ceph, HA, гости"),
     "task.stop": ("Остановка задач EVI", "остановка задачи EVI на ВМ или узле"),
     "network.sdn.zone": ("Зоны SDN", "создание, изменение и удаление зон SDN"),
     "network.sdn.vnet": ("VNet SDN", "создание, изменение и удаление VNet"),

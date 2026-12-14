@@ -40,6 +40,7 @@ from . import (  # noqa: F401 - they register their operations
     problems,
     res_apps,
     res_bulk,
+    res_clusterpower,
     res_components,
     res_core,
     res_events,

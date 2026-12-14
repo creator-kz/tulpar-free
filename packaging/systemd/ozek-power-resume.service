@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BUSL-1.1
+[Unit]
+Description=Tulpar: start the cluster the console powered off, after the console's own node booted
+After=network-online.target pve-cluster.service pvedaemon.service ozek.service
+Wants=network-online.target
+ConditionPathExists=/var/lib/tulpar/power/run.json
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/ozek power resume
+UMask=0027
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

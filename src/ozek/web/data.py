@@ -495,6 +495,11 @@ def chrome(request: web.Request) -> dict:
     except Exception as exc:  # noqa: BLE001
         log.warning("integrity banner: %s", exc)
     try:
+        from .views import clusterpower
+        out["power"] = clusterpower.banner(request)          # 1.56.0: a cluster powered off, or on its way
+    except Exception as exc:  # noqa: BLE001
+        log.warning("power banner: %s", exc)
+    try:
         c = ctx(request)
         out["seed"] = c.seed_path.exists()
         out["deployed"] = (c.state_dir / ".deployed").exists()

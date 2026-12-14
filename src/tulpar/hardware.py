@@ -393,6 +393,9 @@ _FW_RES = (
                r"(?:not found|is missing|unavailable)"),
 )
 _FW_ICE = re.compile(r"The DDP package file was not found")
+# cfg80211's wireless regulatory database (wireless-regdb): no device's firmware, and a server has no Wi-Fi to tune
+# (HW-02 on every node of the investor film's stand, kernel 7.0, 11.12.2026)
+_FW_NOT_FIRMWARE = re.compile(r"regulatory\.db(?:\.p7s)?")
 _FW_DEV = (re.compile(r"^(?P<driver>[\w.-]+) (?P<dev>[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7])[: ]"),
            re.compile(r"^(?P<driver>[\w.-]+) \[(?P<dev>[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7])\]"))
 _DMESG_TS = re.compile(r"^\[\s*\d+\.\d+\]\s*")
@@ -416,7 +419,7 @@ def parse_firmware_failures(text: str) -> list[dict]:
                 if m:
                     hit = {"file": m.groupdict().get("file"), "error": m.groupdict().get("err")}
                     break
-        if hit is None:
+        if hit is None or _FW_NOT_FIRMWARE.fullmatch(hit["file"] or ""):
             continue
         drv = dev = None
         for rx in _FW_DEV:

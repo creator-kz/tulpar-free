@@ -205,12 +205,12 @@ class Monitor:
         from tulpar.acceptance import run_checks
         from tulpar.config import load_seed_file, resolve
         from tulpar.lifecycle import _site_secrets
-        from tulpar.runner import write_workdir
+        from tulpar.runner import run_dir, write_workdir
         cfg = resolve(load_seed_file(str(self.seed_path))).config
         sec = _site_secrets(cfg)
         out: dict[str, dict] = {}
         ctx = CheckContext(_run_id(self.clock()), self._stop)
-        with tempfile.TemporaryDirectory(prefix="ozek-checks-") as td:
+        with run_dir("ozek-checks-") as td:
             files = write_workdir(cfg, sec, Path(td), local_controller=True)
             (Path(td) / "tmp").mkdir(exist_ok=True)
             for name in names:

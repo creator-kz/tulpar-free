@@ -7,6 +7,7 @@ import json
 import os
 import queue
 import re
+import shutil
 import signal
 import subprocess  # nosec B404 - fixed argv, no shell
 import tempfile
@@ -18,7 +19,7 @@ from typing import Any
 
 import yaml
 
-from . import controller_role, inventory
+from . import controller_role, hostns, inventory
 from .jobs import JobContext, known_values, redact
 
 
@@ -116,6 +117,9 @@ def write_workdir(config: dict, secrets: dict, workdir: Path, *, local_controlle
 
 
 STOP_GRACE_S = 30       # after SIGTERM to the process group of ansible-playbook, SIGKILL
+# A run's files when the process has mounts of its own (the console's units, PrivateTmp=yes): their /tmp is not
+# the host's, and the playbook runs in the host's mounts (tulpar.hostns). /run is the same in both.
+RUN_BASE = Path("/run/tulpar/deploy")
 RECAP_LINES = 20000     # the recap is at the end: only the tail of a long output is kept in memory
 
 
@@ -162,7 +166,16 @@ def run_playbook(ctx: JobContext | None, files: dict, playbook: str, *, check: b
     emit = log or (ctx.log if ctx else print)
     emit("$ " + redact(" ".join(cmd), known))
     lines: collections.deque[str] = collections.deque(maxlen=RECAP_LINES)
-    proc = subprocess.Popen(_with_parent(cmd), cwd=adir, env=env, stdout=subprocess.PIPE,  # nosec B603
+    # In PID 1's mounts: what the tasks on the console's own node mount (an OSD's directory), and the guests they
+    # start, must be the host's. Found on the stand, 11.12.2026: the controller's OSD never came up. The run's
+    # files must be where the host sees them (run_dir); a run whose files it does not see stays as before.
+    run_cmd = cmd
+    if hostns.private_mounts():
+        if hostns.path(Path(files["inventory"]).absolute()).exists():
+            run_cmd = hostns.argv(cmd, private=True)
+        else:
+            emit("--- файлы прогона не видны узлу: сценарий выполняется в монтированиях службы")
+    proc = subprocess.Popen(_with_parent(run_cmd), cwd=adir, env=env, stdout=subprocess.PIPE,  # nosec B603
                             stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True)
     if proc.stdout is None:
         raise RuntimeError("ansible-playbook stdout not captured")
@@ -213,6 +226,36 @@ def run_playbook(ctx: JobContext | None, files: dict, playbook: str, *, check: b
     return rc, parse_recap(list(lines))
 
 
+def run_base() -> Path | None:
+    """Where a run keeps its files: tempfile's default, or :data:`RUN_BASE` (0700) from mounts of its own."""
+    if not hostns.private_mounts():
+        return None
+    RUN_BASE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    RUN_BASE.chmod(0o700)
+    return RUN_BASE
+
+
+# a run's directory in RUN_BASE: its prefix, the process that made it, tempfile's part
+_RUN_NAME = re.compile(r"(?:[a-z]+-)+(\d+)-[A-Za-z0-9_]+")
+
+
+def run_dir(prefix: str) -> tempfile.TemporaryDirectory:
+    """The temporary directory of a run's files (inventory, model, secrets, the checks' results): every caller of
+    :func:`write_workdir` takes it from here, so that the playbook in PID 1's mounts sees them (:func:`run_base`).
+
+    In :data:`RUN_BASE` the name carries the process, and the directories of processes that are gone go first: /run
+    outlives a console killed in the middle of a run (the review of 11.12.2026), the site's secrets among its files.
+    """
+    base = run_base()
+    if base is None:
+        return tempfile.TemporaryDirectory(prefix=prefix)
+    for d in base.iterdir():
+        m = _RUN_NAME.fullmatch(d.name)
+        if m and d.is_dir() and not d.is_symlink() and not Path(f"/proc/{m.group(1)}").exists():
+            shutil.rmtree(d, ignore_errors=True)
+    return tempfile.TemporaryDirectory(prefix=f"{prefix}{os.getpid()}-", dir=base)
+
+
 def _mark(ctx: JobContext, names: list[str], user: str | None) -> None:
     from .lifecycle import COMPONENTS, Lifecycle
     names = [n for n in names if n in COMPONENTS]
@@ -240,7 +283,7 @@ def deploy(ctx: JobContext, config: dict, secrets: dict, *, only: Iterable[str] 
     if any(key == "controller_ha" for key, _pb, _t in steps) and \
             not (ansible_dir() / "playbooks" / "92-controller-ha.yml").exists():
         raise RuntimeError("мультиконтроллер (controller_ha) — модуль коммерческой редакции, а он не установлен")
-    tmp_ctx = tempfile.TemporaryDirectory(prefix="tulpar-run-") if workdir is None else None
+    tmp_ctx = run_dir("tulpar-run-") if workdir is None else None
     wd = Path(workdir or tmp_ctx.name)  # type: ignore[union-attr]
     results: dict[str, Any] = {"steps": []}
     try:

@@ -895,6 +895,9 @@ def register(sub: argparse._SubParsersAction) -> None:
     sp = ssub.add_parser("set", help="изменить параметр: раздел.параметр=значение")
     sp.add_argument("assignment", metavar="КЛЮЧ=ЗНАЧЕНИЕ", help="например thresholds.storage_warn_pct=75")
     sp.set_defaults(func=cmd_settings_set)
+    # 1.56.0: the power-off and the start of a whole cluster
+    from . import cli_power
+    cli_power.register(sub)
     # the commands of the closed modules (VDI, the AI, reports, HA, the links of Telegram): docs/STAGE17.md §4
     closed = ext.module("ozek.cli_pro")
     if closed is not None:
