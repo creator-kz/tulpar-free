@@ -3181,11 +3181,14 @@ def _link_lb_k8s(comps: dict, ctx: _Ctx) -> None:
         ctx.errors.append("lb.services: порт 6443 зарезервирован под API Kubernetes (комплект DevOps)")
         return
     # a control plane is up when its API is ready (TLS GET /readyz, open to anyone in a kubeadm cluster), not when
-    # its port accepts: one starting or out of etcd answered «forbidden» and EOF through the balancer (the stand, 14.12)
+    # its port accepts: one starting or out of etcd answered «forbidden» and EOF through the balancer (the stand,
+    # 14.12). When none is ready they all still take traffic (backups without a check, 1.56.4): one plane whose readyz
+    # was late under load got refused through the VIP («0 active and 0 backup servers left») — the API's own answer is
+    # better
     lb["services"].append({
         "name": "k8s-api", "port": 6443, "mode": "tcp", "balance": "roundrobin", "check": "ssl",
-        "check_path": "/readyz", "backends": [{"name": g["name"], "address": g["ip"], "port": 6443}
-                                              for g in dv["control_planes"]],
+        "check_path": "/readyz", "fallback": True,
+        "backends": [{"name": g["name"], "address": g["ip"], "port": 6443} for g in dv["control_planes"]],
     })
 
 
