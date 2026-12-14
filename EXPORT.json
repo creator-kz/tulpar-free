@@ -1,11 +1,11 @@
 {
  "product": "Tulpar VE",
  "edition": "free (the open core)",
- "version": "1.56.0",
- "commit": "a0084a93645b3750016c02109d0f2295ffad6d90",
+ "version": "1.56.1",
+ "commit": "036e924610e71109c5785d1f9354c89415e2cd07",
  "published": "2026-12-14",
  "change_date": "2030-12-14",
  "licence": "BUSL-1.1",
  "files": 592,
- "tree_sha256": "c23bca82010283d0a0beae3a078c37079446e26821f630238ef180d046dd35d6"
+ "tree_sha256": "40ad36775ab7dd7264d9f0f22d4cd87182104f72fed80e3f7c51a4fb9b282003"
 }

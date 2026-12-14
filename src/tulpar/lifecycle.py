@@ -106,6 +106,17 @@ COMPONENTS: dict[str, dict[str, Any]] = {
 ORDER = list(COMPONENTS)
 
 
+def _linked(cfg: dict, name: str) -> list[str]:
+    """The deployed components whose own configuration ``name``'s changes: the model links them, and their deploy
+    playbook puts the change in place. The load balancer publishes the Kubernetes API as its service k8s-api
+    (``resolve._link_lb_k8s``): the stand, 14.12 — the cluster made from the console stopped at «VIP балансировщика
+    … не принимает соединения», the balancer never told of it."""
+    c = cfg["components"]
+    if name == "devops" and c["lb"]["enabled"] and (c["devops"].get("api_endpoint") or {}).get("via") == "lb":
+        return ["lb"]
+    return []
+
+
 def _hard_deps(cfg: dict) -> dict[str, list[tuple[str, str]]]:
     """component -> [(component it needs, reason)] for the *current* configuration."""
     c = cfg["components"]
@@ -590,17 +601,28 @@ class Lifecycle:
                 if not pb:
                     raise LifecycleError(f"для «{meta['title']}» действие {action} не предусмотрено", code="invalid")
                 sec = secrets if secrets is not None else _site_secrets(p["config"])
+                # the deployed components this change links (1.56.1): updated before the component when it comes or
+                # changes, after it when it goes — each with the model as it will be
+                linked = [COMPONENTS[d]["deploy"] for d in _linked(p["config"], name)
+                          if self.states()[d]["state"] == "enabled"] if playbook is None else []
                 with runner.run_dir("tulpar-lc-") as td:
                     files = runner.write_workdir(p["config"], sec, Path(td), local_controller=True)
                     (Path(td) / "tmp").mkdir(exist_ok=True)
-                    steps = ["10-evi-base.yml", pb] if action in ("enable", "reapply") and not meta.get("core") \
-                        and playbook is None else [pb]
-                    for i, step in enumerate(steps):
+                    after = None
+                    if action == "disable" and linked:
+                        after = runner.write_workdir(resolve(p["seed"]).config, sec, Path(td) / "after",
+                                                     local_controller=True)
+                        (Path(td) / "after" / "tmp").mkdir(exist_ok=True)
+                    if action in ("enable", "reapply") and not meta.get("core") and playbook is None:
+                        steps = [("10-evi-base.yml", files), *((x, files) for x in linked), (pb, files)]
+                    else:
+                        steps = [(pb, files), *((x, after) for x in (linked if after else []))]
+                    for i, (step, step_files) in enumerate(steps):
                         ctx.check_cancel()
                         ctx.progress(100.0 * i / len(steps), phase=meta["title"], detail=step)
                         ctx.log(f"===== {meta['title']}: {step} =====")
-                        extra = ["-e", f"tulpar_remove_mode={mode}"] if action == "disable" else []
-                        rc, recap = run_pb(ctx, files, step, extra_args=extra)
+                        extra = ["-e", f"tulpar_remove_mode={mode}"] if action == "disable" and step == pb else []
+                        rc, recap = run_pb(ctx, step_files, step, extra_args=extra)
                         if rc != 0:
                             raise LifecycleError(f"{step} завершился с ошибкой (код {rc})", code="playbook")
             if action in ("enable", "reapply", "disable"):
