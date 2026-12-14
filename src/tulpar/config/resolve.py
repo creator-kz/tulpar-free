@@ -3180,10 +3180,12 @@ def _link_lb_k8s(comps: dict, ctx: _Ctx) -> None:
     if any(s["port"] == 6443 for s in lb["services"]):
         ctx.errors.append("lb.services: порт 6443 зарезервирован под API Kubernetes (комплект DevOps)")
         return
+    # a control plane is up when its API is ready (TLS GET /readyz, open to anyone in a kubeadm cluster), not when
+    # its port accepts: one starting or out of etcd answered «forbidden» and EOF through the balancer (the stand, 14.12)
     lb["services"].append({
-        "name": "k8s-api", "port": 6443, "mode": "tcp", "balance": "roundrobin", "check": "tcp",
-        "check_path": "/", "backends": [{"name": g["name"], "address": g["ip"], "port": 6443}
-                                        for g in dv["control_planes"]],
+        "name": "k8s-api", "port": 6443, "mode": "tcp", "balance": "roundrobin", "check": "ssl",
+        "check_path": "/readyz", "backends": [{"name": g["name"], "address": g["ip"], "port": 6443}
+                                              for g in dv["control_planes"]],
     })
 
 
